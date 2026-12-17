@@ -195,3 +195,71 @@ exit=0
 
 ### Gate result
 (a)–(e) pass on live testnet, and (f) records the hold-expiry behaviour. **Phase 1 gate: PASS.**
+
+---
+
+## Phase 2a: `packages/core` hash chain (MUST, part 1 of Phase 2)
+
+Maris asked for the hash chain first (2026-12-17). The s.6 / s.9 / s.9(2) statements (Phase 2b) wait for the product doc or the rule text. **UNVERIFIED:** the legal formulas are not implemented, to avoid guessing.
+
+### Plan
+- **Package:** `packages/core` (`@titlo/core`), pure TypeScript, ESM. Tested with vitest.
+- **Hashing:** WebCrypto `crypto.subtle.digest("SHA-256")`, available in Node ≥ 20 and in browsers. This avoids a new hashing dependency, and the same code runs in the API, the bike simulator and the verifier.
+- **Modules:**
+  - `hex.ts`: strict 32-byte hex parsing.
+  - `chain.ts`:
+    - `x_N = SHA256(seed ‖ agreement_id)` and `x_{i-1} = SHA256(x_i)`.
+    - `linkAt`, `buildChain`, `x0`.
+    - `verifyLink(x_j, j, x_0, maxSteps)` and `verifyAdvance(new, newJ, known, knownJ, maxSteps)` (for the simulator).
+  - `plan.ts`: chain ledger.
+    - Invariant: **revealed index `last` == units paid**.
+    - Invoice for k units: preimage `x_{last+k}`, payment_hash `x_{last+k-1}`.
+    - The hold for the next unit uses payment_hash `x_last`.
+    - Every issued hash index is recorded and never reused, because Fiber rejects it with "invoice already exists", even after a cancel (gate (e)).
+    - After a cancelled hold, the next invoice must cover ≥ 2 units.
+  - `invoice.ts`: builds exact v0.10.1 `new_invoice` params (`amount`, `currency: "Fibt"`, `payment_preimage` | `payment_hash`, `hash_algorithm: "sha256"`, `expiry`, `final_expiry_delta`, `description`, `udt_type_script`). It asserts `SHA256(preimage) == expected payment_hash` before returning. `final_expiry_delta` must be within [9 600 000 ms, 1 209 600 000 ms] (Correction 1).
+- **Gate:** `pnpm --filter @titlo/core test` is green, including tamper tests (wrong link, skipped link, reused hash, j > max, j > N, malformed hex). The chain must also reproduce live gate (e) values: `SHA256²(x_2) == x_0`.
+
+### Evidence
+```
+$ pnpm --filter @titlo/core typecheck   # tsc --noEmit, exit 0
+$ pnpm --filter @titlo/core test -- --reporter=verbose
+✓ test/plan.test.ts > chain ledger planning > k units reveal x_{last+k} with payment_hash x_{last+k-1}; last == units paid
+✓ test/plan.test.ts > chain ledger planning > hold for next unit uses payment_hash x_last
+✓ test/plan.test.ts > chain ledger planning > after a cancelled hold, the burnt hash forces >= 2 units (matches live gate (e))
+✓ test/plan.test.ts > chain ledger planning > reused hash is refused even if issued twice by mistake
+✓ test/plan.test.ts > chain ledger planning > cannot pay past N, pay a stale plan, or pay an unissued invoice
+✓ test/plan.test.ts > chain ledger planning > rejects bad unit counts
+✓ test/plan.test.ts > new_invoice params (Fiber v0.10.1 field names) > chain invoice: exact fields, Fibt, sha256, hex amounts
+✓ test/plan.test.ts > new_invoice params (Fiber v0.10.1 field names) > refuses to build when SHA256(preimage) != expected hash (wrong or skipped link)
+✓ test/plan.test.ts > new_invoice params (Fiber v0.10.1 field names) > hold invoice: payment_hash only, never a preimage
+✓ test/plan.test.ts > new_invoice params (Fiber v0.10.1 field names) > final_expiry_delta bounds follow source (160 min .. 14 days), not 16 h
+✓ test/plan.test.ts > new_invoice params (Fiber v0.10.1 field names) > rejects zero/negative amounts and prices
+✓ test/chain.test.ts > sha256 > matches the known vector for 32 zero bytes
+✓ test/chain.test.ts > sha256 > reproduces live testnet gate (a): SHA256(payer preimage) == payment_hash
+✓ test/chain.test.ts > sha256 > reproduces live testnet gate (e): x_2 -> x_1 (payment_hash) -> x_0
+✓ test/chain.test.ts > chain construction > x_N = SHA256(seed ‖ agreement_id)
+✓ test/chain.test.ts > chain construction > x_{i-1} = SHA256(x_i) for every link, and buildChain agrees with linkAt
+✓ test/chain.test.ts > chain construction > different seed or agreement id gives an unrelated chain
+✓ test/chain.test.ts > chain construction > rejects links beyond N and bad N
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > accepts every genuine (x_j, j)
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > rejects a wrong link (random value)
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > rejects a skipped/misindexed link (x_{j+1} claimed as j, x_{j-1} claimed as j)
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > rejects a one-bit flip
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > rejects a valid link against another agreement's x_0
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > rejects j > N when N is given
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > throws limit_exceeded when j > maxSteps
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > rejects malformed input
+✓ test/chain.test.ts > verifyLink (receipt vs x_0) incl. tamper cases > accepts uppercase hex (normalised)
+✓ test/chain.test.ts > verifyAdvance (simulator incremental check) > accepts forward advances of 1 and many
+✓ test/chain.test.ts > verifyAdvance (simulator incremental check) > rejects replay, going backwards, wrong index and beyond N
+✓ test/chain.test.ts > verifyAdvance (simulator incremental check) > enforces the 2000-hash default cap
+Test Files  2 passed (2)
+Tests  30 passed (30)
+```
+- The tests reuse **real values from the live testnet gate run**: (a) `SHA256(0x58c8…9d84) == 0xd3cd…03f5`, and (e) `x_2 = 0x234d…3b80 → x_1 = 0x8326…9002 → x_0 = 0x6e60…14a1`. The core library agrees with what Fiber did on-chain.
+- **Tamper coverage:** wrong link, skipped or misindexed link (both directions), a one-bit flip, a link checked against another agreement's `x_0`, j > N, j > maxSteps (`limit_exceeded`), malformed hex and indices, reused hash (`invoice_exists`), stale plan, paying an invoice that was never issued, and paying past N (`chain_exhausted`).
+- **Design note (pricing after a cancelled hold):** with the invariant `last == units paid`, a cancelled hold burns the hash `x_last`. The next invoice must cover ≥ 2 units (`minUnits`). This matches §6.1 ("the next invoice reveals one extra link, priced for all links revealed"), and the refunded day is never charged.
+
+### Gate result
+vitest is green, 30/30, including the tamper tests. **Phase 2a: PASS.** Phase 2b (s.6 / s.9 / s.9(2) statements) is open, waiting on the product doc or the rule text.
