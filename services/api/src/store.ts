@@ -25,8 +25,10 @@ export interface InvoiceRec {
 
 export interface ReceiptRec { j: number; link: Hex32; paymentHash: Hex32; units: number; amount: string; paidAt: string }
 export interface RefundRec { kind: "hold_cancel" | "keysend"; paymentHash: Hex32; amount: string; reason: string; status: string; at: string; customRecords?: Record<string, string> }
-export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string }
-export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32 }
+export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string; txHash?: string }
+export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32; txHash?: string }
+export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: string; at: string }
+export interface OnchainRec { agreementTx?: string; protectedTx?: string; anchors: AnchorRec[]; errors: string[] }
 
 export interface AgreementRec {
   id: Hex32;
@@ -40,7 +42,9 @@ export interface AgreementRec {
   deposit: string;
   threshold: { num: number; den: number };
   buyerPubkey: string;
+  buyerLockHash: Hex32;
   lenderPubkey: string;
+  lenderCkbPubkey: string;
   x0: Hex32;
   seedEnc: string; // base64(iv|tag|ciphertext), AES-256-GCM — never returned by the API
   chain: ChainState;
@@ -49,6 +53,7 @@ export interface AgreementRec {
   refunds: RefundRec[];
   returns: ReturnRec[];
   tenders: TenderRec[];
+  onchain: OnchainRec;
 }
 
 interface Data { version: 1; agreements: Record<string, AgreementRec> }
@@ -61,6 +66,12 @@ export class Store {
   async load() {
     try { this.data = JSON.parse(await readFile(this.file, "utf8")) as Data; }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+    // Migrate records created before Phase 4 (no on-chain fields).
+    for (const a of Object.values(this.data.agreements)) {
+      a.onchain ??= { anchors: [], errors: [] };
+      a.buyerLockHash ??= ("0x" + "00".repeat(32)) as Hex32;
+      a.lenderCkbPubkey ??= "";
+    }
   }
 
   /** Serialised atomic write (tmp + rename), mode 600. */

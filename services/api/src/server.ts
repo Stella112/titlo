@@ -18,11 +18,13 @@ export const schemas = {
     hp_price: amount,
     deposit: amount,
     buyer_pubkey: pubkey,
+    buyer_lock_hash: hex32,
   }),
   invoice: z.object({ units: z.number().int().min(1).max(2000).default(1), kind: z.enum(["normal", "hold"]).default("normal"), hold_seconds: z.number().int().min(60).max(14 * 86400).optional() }),
   ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) }),
   tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
   verify: z.object({ agreement_id: hex32, link: hex32, j: z.number().int().min(0) }),
+  verifyChain: z.object({ agreement_tx: hex32, link: hex32, j: z.number().int().min(0), anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(), protected_tx: hex32.optional() }),
   holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
   idParam: z.object({ id: hex32 }),
 };
@@ -59,7 +61,7 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
     const b = parse(schemas.createAgreement, req.body);
     const a = await svc.createAgreement({
       assetType: b.asset_type, assetDescription: b.asset_description, n: b.n, unitPrice: b.unit_price,
-      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey,
+      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash,
     });
     reply.status(201);
     return svc.publicView(a);
@@ -98,6 +100,15 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
     const b = parse(schemas.tender, req.body);
     reply.status(201);
     return svc.recordTender(id, b.amount, b.method, b.note);
+  });
+  app.get(`${P}/agreements/:id/onchain`, { preHandler: auth("public") }, async (req) => svc.onchain(parse(schemas.idParam, req.params).id));
+  app.post(`${P}/agreements/:id/anchor`, { preHandler: auth("lender") }, async (req, reply) => {
+    reply.status(201);
+    return svc.anchor(parse(schemas.idParam, req.params).id);
+  });
+  app.post(`${P}/verify/chain`, { preHandler: auth("public") }, async (req) => {
+    const b = parse(schemas.verifyChain, req.body);
+    return svc.verifyOnchain({ agreementTx: b.agreement_tx, link: b.link, j: b.j, anchors: b.anchors, protectedTx: b.protected_tx });
   });
   app.post(`${P}/verify`, { preHandler: auth("public") }, async (req) => {
     const b = parse(schemas.verify, req.body);

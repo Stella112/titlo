@@ -9,6 +9,7 @@
     "e2e:live": "tsx scripts/e2e-live.ts"
   },
   "dependencies": {
+    "@titlo/ckb": "workspace:*",
     "@titlo/core": "workspace:*",
     "@titlo/fiber": "workspace:*",
     "fastify": "^5.12.10",

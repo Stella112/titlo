@@ -1,4 +1,5 @@
 import { FiberClient } from "@titlo/fiber";
+import { ccc, testnetClient } from "@titlo/ckb";
 import { loadConfig } from "./config.js";
 import { buildServer } from "./server.js";
 import { TitloService } from "./service.js";
@@ -7,7 +8,8 @@ import { Store } from "./store.js";
 const cfg = loadConfig();
 const store = new Store(cfg.dataFile, cfg.storeKey);
 await store.load();
-const svc = new TitloService(store, new FiberClient(cfg.lenderRpcUrl));
+const ckbSigner = new ccc.SignerCkbPrivateKey(testnetClient(), cfg.ckbLenderPrivkey);
+const svc = new TitloService(store, new FiberClient(cfg.lenderRpcUrl), ckbSigner);
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.

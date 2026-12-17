@@ -319,3 +319,80 @@ exit=0
 
 ### Gate result
 **Phase 3: PASS.**
+
+---
+
+## Phase 4: CKB records via CCC (MUST)
+
+Started 2026-12-17 ~16:35 UTC with Maris's go-ahead.
+
+### CCC API verified (`@ckb-ccc/core` 1.25.0, `dist.commonjs/barrel-a4301c0e.d.ts`)
+- `class SignerCkbPrivateKey(client, privateKey)`: `.publicKey`, `getRecommendedAddressObj()`, `signMessage(msg) → Signature {signature, identity, signType}`, `sendTransaction(tx)`.
+- `static Signer.verifyMessage(message, signature)`.
+- `Transaction.from({ outputs, outputsData })`, `completeInputsByCapacity(signer)`, `completeFeeBy(signer, feeRate?)`, `hash()`.
+- `Client.getTransaction(hash) → { transaction, status, blockNumber, blockHash }`. Indexer filter supports `outputData` + `outputDataSearchMode: "prefix"`.
+- **Checked empirically:** an output with no capacity gets its occupied size automatically. A 100-byte data cell came out at `16100000000` shannons = 161 CKB (61 + 100).
+
+### Plan
+- **Lender wallet:** a new testnet-only secp256k1 key in `/opt/titlo/secrets/ckb-lender.env` (mode 600), generated on the VPS and never printed. It's funded from the faucet. It's separate from the Fiber node key, which fnn keeps encrypted.
+- **Record format:** one data cell per record, owned by the lender's lock. Data is `"TITLO" 0x01 <kind byte> <UTF-8 JSON>`, prefix-searchable through the indexer. Kinds: 1 agreement, 2 anchor, 3 protected, 4 tender, 5 return.
+  - **Agreement:** `agreement_id, lender_pubkey, lender_node_pubkey, x0, unit_price, n, cash_price, hp_price, deposit, buyer_lock_hash, asset_type, threshold, network`, plus `lender_sig`. The signature is CCC `signMessage` over `"titlo-agreement-v1:" + canonical JSON` (the fields without the signature).
+  - **Anchor:** `agreement_id, j, commitment = SHA256(x_j ‖ salt)`. The salt stays in the API and is given out with the receipt.
+  - **Protected:** `agreement_id, j, x_j`, written when `j × unit_price + deposit ≥ threshold × hp_price`.
+  - **Tender / return:** the API record plus its `record_hash`.
+- **`packages/ckb`:** encode/decode, signing and verification, `writeRecord` (tx build → complete inputs → fee → send → wait for commit), and `readRecord(txHash)`.
+- **API:** writes the agreement cell on create; anchor, tender and return cells on demand (`POST /agreements/{id}/anchor`, `/tender`, `/returns`); the protected cell when the threshold is crossed. `POST /verify` gains a chain mode: it fetches the agreement cell by tx hash, checks the lender signature, checks the receipt against the on-chain `x0`, and checks the anchors.
+- **Gate:** tx hashes visible on testnet.explorer.nervos.org for an agreement, an anchor, a protected cell, a tender and a return. The verifier reads them back from chain (not from the API store) and validates a real receipt.
+
+### Lender CKB wallet
+- Address `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwjasp9fqxhm57nccx2528632vg35cpdpqf3dvcq`.
+- Pubkey `0x02cddf9b1401d171507c6db218d0161f90fff46baea33b163f881d7919d1005548`; lock hash `0x92aba569…37cc2a`.
+- Key is in `/opt/titlo/secrets/ckb-lender.env` (mode 600, never printed).
+- Faucet claim: 100,000 testnet CKB, confirmed on-chain at 15:32:45 UTC.
+
+### Unit tests (`packages/ckb`)
+`pnpm --filter @titlo/ckb test` → 6/6 pass:
+- canonical JSON
+- encode/decode round-trip; prefix `0x5449544c4f0101`
+- non-Titlo data ignored
+- valid signature verifies
+- tampered x0 / hp_price / buyer lock fails
+- other-key signature fails, and swapped record kind fails
+
+### GATE: `services/api/scripts/e2e-chain.ts` on beam, 2026-12-17 15:37–15:38 UTC: PASS (exit 0)
+Test agreement `0x9c9aa693…07a0ac`: solar, N=4, unit 1 CKB, deposit 1, HP 5, threshold 1/2. Fiber payment for 2 units: `payment_hash 0xbc02b44e…388e05`; buyer receipt `x_2 = 0x0c5984c6…a27b1f`.
+
+| Record | Tx (testnet explorer) | Block |
+|---|---|---|
+| agreement | [`0x0da49e4f56ffb34439f3bb664ec2a098c0a02147f389df08c6f6af31bae063d3`](https://testnet.explorer.nervos.org/transaction/0x0da49e4f56ffb34439f3bb664ec2a098c0a02147f389df08c6f6af31bae063d3) | 23418166 |
+| protected (auto at j=2) | [`0xe5bbe187902e3d9ecc3b275ee52d3b8eaa00c7ee26183841e31e466490f4a181`](https://testnet.explorer.nervos.org/transaction/0xe5bbe187902e3d9ecc3b275ee52d3b8eaa00c7ee26183841e31e466490f4a181) | 23418169 |
+| anchor j=2 | [`0x4fa9a7e2531da3facaf716182ba4b70a0ec9923df10ed5646623d960c66e968c`](https://testnet.explorer.nervos.org/transaction/0x4fa9a7e2531da3facaf716182ba4b70a0ec9923df10ed5646623d960c66e968c) | 23418172 |
+| tender | [`0x347714951fdfd92472d4115da1c86215c91b15c425dfdbdd86df94946c64b737`](https://testnet.explorer.nervos.org/transaction/0x347714951fdfd92472d4115da1c86215c91b15c425dfdbdd86df94946c64b737) | 23418175 |
+| return | [`0xc03439b907dbe07e043264cbdc1201f433d529147679a23b70e41f5f75c1e3a9`](https://testnet.explorer.nervos.org/transaction/0xc03439b907dbe07e043264cbdc1201f433d529147679a23b70e41f5f75c1e3a9) | 23418178 |
+
+**Chain reads.** An independent reader fetched every tx from the CKB testnet RPC, decoded it and checked the lender signature: kind correct, `committed`, `lender_sig_valid=true` for all 5.
+
+**Verifier.** `POST /verify/chain` reads the agreement from chain, not from the API store:
+- The real receipt x_2 is proven against the on-chain x0 with a valid lender signature: `total_paid_proven=300000000` ≥ ½ × 500000000 → Protected.
+- The anchor commitment SHA256(x_2‖salt) matches the on-chain anchor.
+- The protected record's link verifies against x0.
+
+**Tamper cases, all rejected:**
+- the same receipt claimed as j=3
+- a forged link
+- a wrong anchor salt (commitment mismatch)
+- a tender tx passed off as an agreement → 404
+
+**Explorer check (browser).** The agreement tx shows block 23,418,166, 24 confirmations, fee 0.0002648 CKB, 1,645,266 cycles. Output #0 is the 921 CKB record cell owned by the lender.
+
+**Regression.** Phase 3 `e2e-live.ts` re-run at 15:38–15:39: all checks PASS.
+
+**Secret checks:**
+- `seedEnc` appears only in the store file (3 agreements), and 0 times in API responses.
+- No bearer tokens or private keys appear in the API logs.
+
+### Notes and decisions
+- **Record cells lock their capacity.** An agreement cell is ~921 CKB (the signed JSON is ~860 B); smaller records run ~200–400 CKB. The capacity stays owned by the lender and can be reclaimed by consuming the cell later. A 100k CKB wallet covers roughly 150+ records, and more can be claimed from the faucet (300k per month per address).
+- **CKB writes are serialised** through one queue in the API, so two writes from the single lender wallet can't race for the same input. A failed write is retried once after 8 s.
+- **Buyer lock hash.** In the gate, the buyer-test node's funding lock hash stands in for the buyer's lock. In Phase 5 this becomes the JoyID lock.
+- **Record signatures** use the lender's CKB key (CCC `signMessage`, secp256k1), not the Fiber node key. The agreement record carries both pubkeys.

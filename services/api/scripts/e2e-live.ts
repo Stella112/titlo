@@ -4,6 +4,7 @@
  * Env: API_URL, API_BEARER_LENDER, API_BEARER_BUYER, BUYER_RPC_URL.
  */
 import { FiberClient, channelStateName } from "@titlo/fiber";
+import { ccc } from "@titlo/ckb";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1";
 const L = process.env.API_BEARER_LENDER!;
@@ -40,6 +41,8 @@ async function pay(invoice: string) {
 }
 
 const me = await buyer.nodeInfo();
+const l = me.default_funding_lock_script;
+const buyerLockHash = ccc.Script.from({ codeHash: l.code_hash, hashType: l.hash_type as ccc.HashTypeLike, args: l.args }).hash();
 const hubPubkey = (await buyer.listChannels({})).channels.find((c) => channelStateName(c.state) === "ChannelReady")!.pubkey;
 
 // 0. unauthorised + validation errors use the envelope
@@ -53,7 +56,7 @@ const hubPubkey = (await buyer.listChannels({})).channels.find((c) => channelSta
 const ag = await api("POST", "/agreements", L, {
   asset_type: "bike", asset_description: "Test e-bike (testnet demo)", n: 10,
   unit_price: String(CKB), cash_price: String(10n * CKB), hp_price: String(12n * CKB), deposit: String(2n * CKB),
-  buyer_pubkey: me.pubkey,
+  buyer_pubkey: me.pubkey, buyer_lock_hash: buyerLockHash,
 });
 check("agreement created, seed not exposed", !!ag.id && !("seedEnc" in ag), `id=${ag.id} x0=${ag.x0}`);
 

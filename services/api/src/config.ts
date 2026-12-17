@@ -15,6 +15,7 @@ export interface Config {
   bearerLender: string;
   bearerBuyer: string;
   pollMs: number;
+  ckbLenderPrivkey: string;
 }
 
 export function loadConfig(): Config {
@@ -29,5 +30,6 @@ export function loadConfig(): Config {
     bearerLender: req("API_BEARER_LENDER"),
     bearerBuyer: req("API_BEARER_BUYER"),
     pollMs: Number(process.env.API_POLL_MS ?? 2000),
+    ckbLenderPrivkey: req("CKB_LENDER_PRIVKEY"),
   };
 }

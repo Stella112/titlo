@@ -4,6 +4,8 @@ import {
   planHold, planInvoice, priceFor, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, type Hex } from "@titlo/fiber";
+import { ccc, readRecord, writeRecord, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { verifyLink } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 
@@ -24,15 +26,32 @@ export interface CreateAgreementInput {
   hpPrice: bigint;
   deposit: bigint;
   buyerPubkey: string;
+  buyerLockHash: Hex32;
 }
 
 export class TitloService {
   private lenderPubkey = "";
-  constructor(private readonly store: Store, private readonly fiber: FiberClient) {}
+  private ckbQueue: Promise<unknown> = Promise.resolve();
+  constructor(private readonly store: Store, private readonly fiber: FiberClient, private readonly ckb: ccc.Signer & { publicKey: string }) {}
 
   async init() {
     const info = await this.fiber.nodeInfo();
     this.lenderPubkey = info.pubkey;
+  }
+
+  /** Serialise CKB writes from the single lender wallet (avoid double-spending the same input); retry once. */
+  private chainWrite<K extends RecordKind>(kind: K, body: BodyByKind[K]) {
+    const run = async () => {
+      try { return await writeRecord(this.ckb, kind, body); }
+      catch (e) {
+        console.error(`ckb write ${kind} failed, retrying: ${(e as Error).message}`);
+        await new Promise((r) => setTimeout(r, 8000));
+        return writeRecord(this.ckb, kind, body);
+      }
+    };
+    const p = this.ckbQueue.then(run, run);
+    this.ckbQueue = p.catch(() => undefined);
+    return p;
   }
 
   private must(id: string): AgreementRec {
@@ -56,11 +75,20 @@ export class TitloService {
       deposit: i.deposit.toString(),
       // CLAUDE.md §3: Protected after half; three-fifths for vehicles.
       threshold: i.assetType === "car" ? { num: 3, den: 5 } : { num: 1, den: 2 },
-      buyerPubkey: i.buyerPubkey, lenderPubkey: this.lenderPubkey,
+      buyerPubkey: i.buyerPubkey, buyerLockHash: i.buyerLockHash, lenderPubkey: this.lenderPubkey, lenderCkbPubkey: this.ckb.publicKey,
       x0: await chainRoot(seed, id, i.n), seedEnc: this.store.encryptSeed(seed),
       chain: newChainState(i.n), invoices: [], receipts: [], refunds: [], returns: [], tenders: [],
+      onchain: { anchors: [], errors: [] },
     };
     this.store.put(a);
+    await this.store.save();
+    const body: AgreementBody = {
+      agreement_id: a.id, network: "testnet", lender_pubkey: a.lenderCkbPubkey, lender_node_pubkey: a.lenderPubkey, x0: a.x0, n: a.n,
+      unit_price: a.unitPrice, cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, buyer_lock_hash: a.buyerLockHash,
+      asset_type: a.assetType, threshold: `${a.threshold.num}/${a.threshold.den}`,
+    };
+    const w = await this.chainWrite("agreement", body);
+    a.onchain.agreementTx = w.txHash;
     await this.store.save();
     return a;
   }
@@ -97,6 +125,7 @@ export class TitloService {
       min_units_next_invoice: next,
       holds_pending: a.invoices.filter((x) => x.kind === "hold" && x.state === "Received").map((x) => ({ day: x.preimageIndex, payment_hash: x.paymentHash, deadline: x.holdDeadline })),
       completed: a.chain.last === a.n,
+      onchain: { agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null, anchors: a.onchain.anchors.map((x) => ({ j: x.j, tx: x.txHash })) },
     };
   }
 
@@ -202,6 +231,12 @@ export class TitloService {
     }
     a.returns.push(ret);
     await this.store.save();
+    const w = await this.chainWrite("return", {
+      agreement_id: a.id, return_id: ret.id, reason, refund_amount: ret.refundAmount, refund_payment_hash: ret.refundPaymentHash ?? null,
+      holds_cancelled: cancelled.length, at: ret.requestedAt,
+    });
+    ret.txHash = w.txHash;
+    await this.store.save();
     return ret;
   }
 
@@ -210,13 +245,93 @@ export class TitloService {
     const at = now();
     const body = JSON.stringify({ agreement_id: a.id, amount: amount.toString(), method, note: note ?? null, at });
     const recordHash = bytesToHex(await sha256Bytes(new TextEncoder().encode(body)));
-    const t = { id: randomUUID(), amount: amount.toString(), method, ...(note ? { note } : {}), at, recordHash };
+    const t: AgreementRec["tenders"][number] = { id: randomUUID(), amount: amount.toString(), method, ...(note ? { note } : {}), at, recordHash };
     a.tenders.push(t);
     await this.store.save();
-    return { ...t, canonical: body };
+    const w = await this.chainWrite("tender", { agreement_id: a.id, tender_id: t.id, amount: t.amount, method, at, record_hash: recordHash });
+    t.txHash = w.txHash;
+    await this.store.save();
+    return { ...t, canonical: body, explorer: w.explorer };
   }
 
-  receipts(id: string) { return this.must(id).receipts; }
+  receipts(id: string) {
+    const a = this.must(id);
+    return a.receipts.map((r) => ({ ...r, anchor: a.onchain.anchors.find((x) => x.j === r.j) ?? null }));
+  }
+
+  /** Anchor the latest revealed link: commitment = SHA256(x_j || salt). */
+  async anchor(id: string) {
+    const a = this.must(id);
+    const j = a.chain.last;
+    if (j < 1) throw new ApiError("invalid_input", "nothing paid yet to anchor");
+    const existing = a.onchain.anchors.find((x) => x.j === j);
+    if (existing) return existing;
+    const link = await linkAt(this.seed(a), a.id, a.n, j);
+    const salt = bytesToHex(randomBytes(32));
+    const commitment = await commit(link, salt);
+    const w = await this.chainWrite("anchor", { agreement_id: a.id, j, commitment });
+    const rec = { j, salt, commitment, txHash: w.txHash, at: now() };
+    a.onchain.anchors.push(rec);
+    await this.store.save();
+    return { ...rec, explorer: w.explorer };
+  }
+
+  /** Write the Protected record once total paid crosses the threshold (CLAUDE.md 6.3). Idempotent. */
+  private async maybeProtect(a: AgreementRec) {
+    if (a.onchain.protectedTx || a.chain.last < 1 || !this.status(a.id).protected) return;
+    const j = a.chain.last;
+    const w = await this.chainWrite("protected", { agreement_id: a.id, j, x_j: await linkAt(this.seed(a), a.id, a.n, j), threshold: `${a.threshold.num}/${a.threshold.den}` });
+    a.onchain.protectedTx = w.txHash;
+    await this.store.save();
+  }
+
+  onchain(id: string) {
+    const a = this.must(id);
+    return {
+      agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
+      anchors: a.onchain.anchors, tenders: a.tenders.map((t) => ({ id: t.id, tx: t.txHash ?? null })),
+      returns: a.returns.map((r) => ({ id: r.id, tx: r.txHash ?? null })), explorer_base: "https://testnet.explorer.nervos.org/transaction/",
+    };
+  }
+
+  /**
+   * Chain-only verification: reads the agreement cell from CKB (not from this API's store),
+   * checks the lender signature, then checks the receipt link against the on-chain x0 and optional anchors.
+   */
+  async verifyOnchain(i: { agreementTx: string; link: Hex32; j: number; anchors?: { tx: string; salt: Hex32 }[]; protectedTx?: string }) {
+    const client = this.ckb.client;
+    const ag = await readRecord(client, i.agreementTx);
+    if (!ag || ag.kind !== "agreement") throw new ApiError("not_found", "no Titlo agreement record in that transaction");
+    const rec = ag.record as unknown as AgreementBody;
+    const lender = rec.lender_pubkey;
+    const linkOk = await verifyLink(i.link, i.j, rec.x0 as Hex32, { n: rec.n });
+    const receiptValid = ag.sigValid && linkOk;
+    const anchors = [];
+    for (const an of i.anchors ?? []) {
+      const r = await readRecord(client, an.tx, lender);
+      const body = r?.record as unknown as { agreement_id: string; j: number; commitment: string } | undefined;
+      const matches = !!r && r.kind === "anchor" && r.sigValid && body!.agreement_id === rec.agreement_id && body!.j === i.j
+        && (await commit(i.link, an.salt)) === body!.commitment;
+      anchors.push({ tx: an.tx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: body?.j ?? null, block: r?.blockNumber ?? null, commitment_matches: matches });
+    }
+    let prot = null;
+    if (i.protectedTx) {
+      const r = await readRecord(client, i.protectedTx, lender);
+      const b = r?.record as unknown as { agreement_id: string; j: number; x_j: Hex32 } | undefined;
+      prot = { tx: i.protectedTx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: b?.j ?? null, block: r?.blockNumber ?? null,
+        link_valid: !!b && r!.kind === "protected" && b.agreement_id === rec.agreement_id && (await verifyLink(b.x_j, b.j, rec.x0 as Hex32, { n: rec.n })) };
+    }
+    const paid = BigInt(rec.deposit) + BigInt(i.j) * BigInt(rec.unit_price);
+    const [num, den] = rec.threshold.split("/").map((x) => BigInt(x)) as [bigint, bigint];
+    return {
+      source: "ckb-testnet", agreement_tx: i.agreementTx, agreement_block: ag.blockNumber, agreement_status: ag.status,
+      agreement_id: rec.agreement_id, lender_pubkey: lender, lender_sig_valid: ag.sigValid, x0: rec.x0, n: rec.n,
+      j: i.j, receipt_valid: receiptValid, units_proven: receiptValid ? i.j : 0,
+      total_paid_proven: receiptValid ? paid.toString() : rec.deposit, hp_price: rec.hp_price, threshold: rec.threshold,
+      protected_by_receipt: receiptValid && paid * den >= BigInt(rec.hp_price) * num,
+      anchors, protected_record: prot,
+    };
+  }
 
   private close(inv: InvoiceRec, state: InvoiceRec["state"], reason: string) {
     inv.state = state;
@@ -252,6 +367,7 @@ export class TitloService {
   /** Tracker tick: apply payments and enforce hold deadlines (Correction 6). */
   async tick() {
     for (const a of this.store.all()) {
+      try { await this.maybeProtect(a); } catch (e) { console.error(`protect ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       for (const inv of a.invoices.filter((x) => x.state === "Open" || x.state === "Received")) {
         try {
           await this.refreshInvoice(a, inv);
@@ -266,3 +382,11 @@ export class TitloService {
 }
 
 export { toHex32 };
+
+/** Anchor commitment: SHA256(x_j || salt), 64-byte preimage. */
+async function commit(link: Hex32, salt: Hex32): Promise<Hex32> {
+  const buf = new Uint8Array(64);
+  buf.set(Buffer.from(link.slice(2), "hex"), 0);
+  buf.set(Buffer.from(salt.slice(2), "hex"), 32);
+  return bytesToHex(await sha256Bytes(buf));
+}
