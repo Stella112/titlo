@@ -1,0 +1,22 @@
+node_modules/
+.pnpm-store/
+dist/
+build/
+.next/
+out/
+target/
+coverage/
+*.log
+.DS_Store
+# secrets
+.env
+.env.*
+!.env.example
+**/ckb/key
+*.key
+*.pem
+secrets/
+# local verification clones (pinned upstream sources, not ours)
+vendor-src/
+# node data dirs
+nodes/
