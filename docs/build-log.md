@@ -396,3 +396,74 @@ Test agreement `0x9c9aa693…07a0ac`: solar, N=4, unit 1 CKB, deposit 1, HP 5, t
 - **CKB writes are serialised** through one queue in the API, so two writes from the single lender wallet can't race for the same input. A failed write is retried once after 8 s.
 - **Buyer lock hash.** In the gate, the buyer-test node's funding lock hash stands in for the buyer's lock. In Phase 5 this becomes the JoyID lock.
 - **Record signatures** use the lender's CKB key (CCC `signMessage`, secp256k1), not the Fiber node key. The agreement record carries both pubkeys.
+
+---
+
+## Phase 5: buyer web app with fiber-js, JoyID and WSS (MUST)
+
+Started 2026-12-17 ~16:40 UTC, after Maris chose Caddy for WSS.
+
+### Plan
+- **Hub WSS through Caddy.** The existing `edge-caddy` container (host network, `/opt/edge/Caddyfile`) gets two sites:
+  - `titlo-hub.16-61-50-207.sslip.io` → `reverse_proxy 127.0.0.1:8228`. fnn v0.10.1 also accepts WebSocket on its P2P port: `reuse_port_for_websocket`, default `true` (`crates/fiber-lib/src/fiber/config.rs` L446–454, `network.rs` L8544–8558). No fnn config change is needed and RPC stays on 127.0.0.1.
+  - `titlo.16-61-50-207.sslip.io` → `/api/*` goes to 127.0.0.1:8840, everything else to Next.js on 127.0.0.1:3200.
+- **`apps/web` (Next.js 16.5.3, React 19.3.1).** Built locally and deployed as a standalone build (`infra/deploy-from-dev.sh`), because the shared VPS has no swap. Runs under the `titlo-web` systemd unit.
+  - `/a/<id>` contract page: terms, a plain-language summary, the progress bar, and **JoyID** acceptance (`@ckb-ccc/joy-id` 1.2.9, `JoyId.CkbSigner`, `signMessage`). The API verifies the signature with CCC `Signer.verifyMessage` (JoyId sign type), then writes the agreement cell carrying the buyer's lock hash and the signed acceptance. This page also pre-fetches the 16.6 MB fiber-js bundle.
+  - `/a/<id>/pay`, cross-origin isolated (COOP `same-origin` + COEP `require-corp`):
+    - Runs the browser node with `@nervosnetwork/fiber-js` 0.10.1. Its node key is encrypted with WebAuthn PRF, falling back to a passphrase.
+    - Connects to the hub over WSS.
+    - Opens its channel, then pays Today / 3 days / 1 week.
+    - Shows the receipt (its own `payment_preimage`) and passes it to the bike controller.
+  - `/sim/bike/<id>`: the simulated controller (badge "Simulated"). It stores x_last and j_last and accepts a link only if ≤2000 SHA-256 hashes reach x_last.
+- **API additions:**
+  - A per-agreement buyer token, returned once and carried in the share-link fragment `#k=`; only its SHA-256 is stored.
+  - `GET /agreements/{id}/acceptance-message`, `POST /agreements/{id}/accept`, `POST /agreements/{id}/node`, `POST /agreements/{id}/node-funding`, `GET /hub`.
+- **Gate:** a real browser payment over WSS → receipt → simulator unlocks (screen recording by Maris; JoyID needs Maris's passkey).
+
+### Corrections
+8. **WSS uses Caddy, not nginx (Maris approved, 2026-12-17).** CLAUDE.md §6.2 says nginx stream + TLS on 443, but port 443 on the shared beam VPS is owned by `edge-caddy`. Caddy's `reverse_proxy` performs the WebSocket upgrade to fnn's P2P port, which accepts WS on that same port.
+   - **Evidence:** an HTTP/1.1 upgrade through Caddy returns `101`.
+   - **Shared config:** backed up to `/opt/edge/Caddyfile.bak.titlo.<ts>`. Validated and reloaded. The other six sites returned identical status codes before and after.
+9. **fiber-js requires `SharedArrayBuffer`** (`src/index.ts` L22–39). Its page must therefore be cross-origin isolated, and COOP `same-origin` breaks JoyID's popup flow. JoyID runs on the non-isolated contract page and the node on the isolated pay page.
+10. **Channel funding fallback** (CLAUDE.md allows a fallback; logging which one).
+    - The hub can't simply open a channel to the browser: an auto-accepting acceptor contributes about 99 CKB of its own (`DEFAULT_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT = MIN_OCCUPIED_CAPACITY + DEFAULT_MIN_SHUTDOWN_FEE`, config.rs L28–36), so the browser node needs on-chain CKB anyway.
+    - **Used for the demo:** the lender wallet sends 600 testnet CKB once per agreement to the browser node's own CKB key, and the browser node opens a 500 CKB channel to the hub itself.
+    - JoyID external funding remains the target (not built yet).
+11. **Routing for a fresh browser node.** Its gossip graph lags. After about 5 minutes it had 417–477 of the 954 channels and not the hub↔lender one, so `send_payment` failed with "no path found". Fix: `GET /hub` returns a `hop_hints` entry (README v0.10.1 `send_payment.hop_hints`: hub pubkey, hub→lender channel outpoint, hub fee rate 0x3e8 ppm, tlc_expiry_delta 0xdbba00), and the pay page passes it.
+12. **The WSS peer can drop.** Right after connecting, the first `open_channel` failed with "feature not found, waiting for peer to send Init message", and `list_peers` no longer showed the hub. Fix: `connect_peer` + retry, plus a 5 s peer watchdog on the pay page (CLAUDE.md §4.1 auto-reconnect).
+
+### Evidence so far (browser pane, isolated pay page, 2026-12-17 ~16:57 UTC)
+- `crossOriginIsolated=true`. fiber-js 0.10.1 module loaded in 3.9 s and the node started in 4.3 s (`03e74d22…34b920`, v0.10.1). **Connected to the hub over WSS** 2.1 s later.
+- Starter funds to that node's CKB key: [`0xdccb80bd49d4f3b0fd2ad90f8cb74f6138a5fdc141acc0dbc64e30bb8248d8da`](https://testnet.explorer.nervos.org/transaction/0xdccb80bd49d4f3b0fd2ad90f8cb74f6138a5fdc141acc0dbc64e30bb8248d8da) (600 CKB).
+- `open_channel` from the browser to the hub → `ChannelReady`. Funding outpoint tx `0x29e6b72ccb329b8470e40400ff49e5e53589da28b83e773c913cb66983dbb2ba`; local balance 400 CKB.
+- The first `send_payment` failed with "no path found", leading to Correction 11.
+- **Lost test channel.** That diagnostic node used throwaway in-page keys. The browser pane was closed during a session interruption, so the node and its channel (500 testnet CKB) can't be resumed. It's testnet only, and the hub can force-close its side later. The app itself keeps keys encrypted in localStorage (PRF or passphrase) precisely so the node survives reloads.
+- **Connectivity.** From ~20:30 UTC the dev machine intermittently can't reach the VPS or `testnet.ckbapp.dev`, while GitHub stays reachable. Deploys are waiting on that.
+13. **Hop hints need trampoline-enabled invoices.** Fiber v0.10.1 rejects payer `hop_hints` with "invoice does not support hop hints" unless the invoice has the trampoline feature (`crates/fiber-lib/src/fiber/payment.rs` L512–519). `allow_trampoline_routing` is only an invoice feature flag (`invoice_impl.rs` L133–141), and the lender node accepts it. `@titlo/core` invoice builders now always set `allow_trampoline_routing: true`.
+    - Core tests 30/30 pass.
+    - Phase 3 `e2e-live.ts` re-run at 21:31–21:32 UTC: all PASS.
+14. **Burnt hash blocks one day count.** After an unpaid invoice is retired, its hash is burnt, so one specific day count becomes unpayable (here "3 days" after x_2 was burnt; 1, 2 and 4 stay payable). The API correctly answers `invoice_exists`. The pay page now steps up to the next payable count and shows the actual units and amount.
+15. **`payment_preimage` in fiber-js.** fiber-js 0.10.1's TypeScript type `GetPaymentCommandResult` omits `payment_preimage`, but the WASM node's `get_payment` returns it at runtime (seen below). The pay page reads it and falls back to the lender's receipt list only if it's absent.
+
+### Evidence: real browser payment over WSS (browser pane, isolated pay page, 2026-12-17 21:2x UTC)
+- **Diagnostic agreement** `0x583670ad…1e2fd`, x0 `0xa9af9051…9500ea`.
+- **Browser node** `03c7f0e3…813501` started, then **connected to the hub over WSS** at 8.0 s.
+- **Starter funds:** [`0xc312b3f740de880fdff14ffc2031fd9a10913b5106f8d70bbacf57718ba04414`](https://testnet.explorer.nervos.org/transaction/0xc312b3f740de880fdff14ffc2031fd9a10913b5106f8d70bbacf57718ba04414).
+- **Channel:** `open_channel` (first try) → funding tx `0x0cf34f83c6359a426aaeab19558ccce14dffcaea7cef6d8c62a677d94427f7fe`, committed in block 0x1655fa1 → **ChannelReady**, local 400 CKB.
+- **Route check:** a throwaway trampoline invoice (random preimage, not a receipt) paid with the `/hub` hop hint → `Success` in 1.2 s, fee 0x186a0.
+- **API invoice:** 4 units, 8 CKB, `payment_hash 0xc9a914094e6fc217abeb4aa7d1732e7636d184a7d381f8e05ad1b3aac5f40fe2`. Paid from the browser node → **`Success` in 1.1 s**, fee 0xc3500.
+- **Buyer's own receipt** from its `get_payment`: `payment_preimage x_4 = 0x33cfb64c5ef1d4608dac363319f2e3a377733881e5c5fe29b777659a9fbf6849`. SHA-256(x_4) equals the payment hash.
+- **API:** `units_paid=4`, `total_paid=1800000000`. `POST /verify {j:4}` → `valid:true, units_proven:4`.
+- **Bike simulator UI** (`/sim/bike/<id>`, badge "Simulated"):
+  - x_4 entered as j=3 → "Rejected: link does not hash to the stored x_last".
+  - x_4 entered as j=4 → **"Accepted: verified with 4 SHA-256 hashes"** → **Unlocked**, paid until 21/12/2026 22:34.
+  - In-page check: a forged link is also rejected.
+- **Deploys:** `infra/deploy-from-dev.sh` builds locally and ships. `titlo-api` and `titlo-web` are both active.
+
+### Gate status: PARTIAL, waiting on Maris
+- **Proven by me:** a real browser payment over WSS → receipt → simulator unlocks.
+- **Still needed for the gate as written:**
+  - The full UI flow on a phone: JoyID passkey acceptance → Create node → Open channel → Pay → Receipt → Simulator.
+  - The screen recording.
+- **Why I can't do it:** both steps need Maris's passkey and device, and the share link carries a buyer bearer token, which I don't enter into non-local sites.
+- **Fresh demo link:** in `/opt/titlo/data/demo-link.txt` on the VPS (mode 600).

@@ -68,7 +68,7 @@ describe("new_invoice params (Fiber v0.10.1 field names)", async () => {
       description: "titlo 3 units", expirySec: 3600,
     });
     expect(params).toEqual({
-      amount: "0x11e1a300", currency: "Fibt", hash_algorithm: "sha256", description: "titlo 3 units",
+      amount: "0x11e1a300", currency: "Fibt", hash_algorithm: "sha256", allow_trampoline_routing: true, description: "titlo 3 units",
       expiry: "0xe10", payment_preimage: c[3],
     });
     expect(await sha256(params.payment_preimage!)).toBe(c[2]);
@@ -80,7 +80,7 @@ describe("new_invoice params (Fiber v0.10.1 field names)", async () => {
   it("hold invoice: payment_hash only, never a preimage", () => {
     const h = holdInvoiceParams({ paymentHash: c[0]!, amount: 100_000_000n, expirySec: 86_400, finalExpiryDeltaMs: 86_400_000 });
     expect(h).toEqual({
-      amount: "0x5f5e100", currency: "Fibt", hash_algorithm: "sha256", expiry: "0x15180",
+      amount: "0x5f5e100", currency: "Fibt", hash_algorithm: "sha256", allow_trampoline_routing: true, expiry: "0x15180",
       final_expiry_delta: "0x5265c00", payment_hash: c[0],
     });
     expect(h).not.toHaveProperty("payment_preimage");

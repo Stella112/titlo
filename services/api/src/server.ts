@@ -17,9 +17,12 @@ export const schemas = {
     cash_price: amount,
     hp_price: amount,
     deposit: amount,
-    buyer_pubkey: pubkey,
-    buyer_lock_hash: hex32,
+    buyer_pubkey: pubkey.optional(),
+    buyer_lock_hash: hex32.optional(),
   }),
+  accept: z.object({ address: z.string().min(10).max(200), signature: z.string().min(2).max(4000), identity: z.string().min(2).max(2000), sign_type: z.string().min(1).max(40) }),
+  node: z.object({ node_pubkey: pubkey }),
+  nodeFunding: z.object({ address: z.string().min(10).max(200) }),
   invoice: z.object({ units: z.number().int().min(1).max(2000).default(1), kind: z.enum(["normal", "hold"]).default("normal"), hold_seconds: z.number().int().min(60).max(14 * 86400).optional() }),
   ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) }),
   tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
@@ -38,7 +41,9 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
     if (role === "public") return;
     const h = req.headers.authorization ?? "";
     const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
-    const ok = role === "lender" ? tok === tokens.lender : tok === tokens.buyer || tok === tokens.lender;
+    const id = (req.params as { id?: string } | undefined)?.id?.toLowerCase();
+    const ok = role === "lender" ? tok === tokens.lender
+      : tok === tokens.buyer || tok === tokens.lender || (!!id && svc.buyerTokenOk(id, tok));
     if (!ok) throw new ApiError("not_authorised", `${role} bearer token required`);
   };
   const parse = <T extends z.ZodTypeAny>(s: T, v: unknown): z.infer<T> => {
@@ -64,8 +69,29 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
       cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash,
     });
     reply.status(201);
-    return svc.publicView(a);
+    // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.
+    return { ...svc.publicView(a), buyer_token: a.buyerToken };
   });
+  app.get(`${P}/agreements/:id/acceptance-message`, { preHandler: auth("public") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    return { agreement_id: id, message: svc.acceptanceText(id) };
+  });
+  app.post(`${P}/agreements/:id/accept`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = parse(schemas.accept, req.body);
+    reply.status(201);
+    return svc.accept(id, { address: b.address, signature: b.signature, identity: b.identity, signType: b.sign_type });
+  });
+  app.post(`${P}/agreements/:id/node`, { preHandler: auth("buyer") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    return svc.registerNode(id, parse(schemas.node, req.body).node_pubkey);
+  });
+  app.post(`${P}/agreements/:id/node-funding`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    reply.status(201);
+    return svc.fundNode(id, parse(schemas.nodeFunding, req.body).address);
+  });
+  app.get(`${P}/hub`, { preHandler: auth("public") }, async () => svc.hubInfo());
 
   app.get(`${P}/agreements/:id`, { preHandler: auth("public") }, async (req) => {
     const { id } = parse(schemas.idParam, req.params);

@@ -24,6 +24,13 @@ export interface AgreementBody {
   buyer_lock_hash: string;
   asset_type: string;
   threshold: string; // "1/2" | "3/5"
+  /** Buyer's acceptance, signed by the buyer's CKB wallet (JoyID passkey) over acceptanceMessage(). */
+  buyer_acceptance?: { address: string; message: string; signature: string; identity: string; sign_type: string };
+}
+
+/** Exact text the buyer signs to accept an agreement (shown in the wallet). */
+export function acceptanceMessage(t: { agreement_id: string; x0: string; n: number; unit_price: string; hp_price: string; deposit: string }): string {
+  return `Titlo (CKB testnet) - I accept hire-purchase agreement ${t.agreement_id}: ${t.n} instalments of ${t.unit_price} shannons, deposit ${t.deposit}, total ${t.hp_price}. Receipt chain root ${t.x0}.`;
 }
 export interface AnchorBody { agreement_id: string; j: number; commitment: string /* SHA256(x_j ‖ salt) */ }
 export interface ProtectedBody { agreement_id: string; j: number; x_j: string; threshold: string }

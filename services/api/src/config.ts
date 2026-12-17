@@ -16,6 +16,9 @@ export interface Config {
   bearerBuyer: string;
   pollMs: number;
   ckbLenderPrivkey: string;
+  hubPubkey: string;
+  hubPeerId: string;
+  hubWssAddr: string;
 }
 
 export function loadConfig(): Config {
@@ -31,5 +34,8 @@ export function loadConfig(): Config {
     bearerBuyer: req("API_BEARER_BUYER"),
     pollMs: Number(process.env.API_POLL_MS ?? 2000),
     ckbLenderPrivkey: req("CKB_LENDER_PRIVKEY"),
+    hubPubkey: process.env.HUB_PUBKEY ?? "",
+    hubPeerId: process.env.HUB_PEER_ID ?? "",
+    hubWssAddr: process.env.HUB_WSS_ADDR ?? "",
   };
 }

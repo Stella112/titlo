@@ -10,6 +10,7 @@ const store = new Store(cfg.dataFile, cfg.storeKey);
 await store.load();
 const ckbSigner = new ccc.SignerCkbPrivateKey(testnetClient(), cfg.ckbLenderPrivkey);
 const svc = new TitloService(store, new FiberClient(cfg.lenderRpcUrl), ckbSigner);
+svc.hub = { pubkey: cfg.hubPubkey, peerId: cfg.hubPeerId, wssAddr: cfg.hubWssAddr, feePpm: process.env.HUB_FEE_PPM ?? "0x3e8", tlcExpiryDelta: process.env.HUB_TLC_EXPIRY_DELTA ?? "0xdbba00" };
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.

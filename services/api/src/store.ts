@@ -41,8 +41,12 @@ export interface AgreementRec {
   hpPrice: string;
   deposit: string;
   threshold: { num: number; den: number };
-  buyerPubkey: string;
-  buyerLockHash: Hex32;
+  buyerPubkey: string; // buyer's Fiber node pubkey ("" until the buyer's node registers)
+  buyerLockHash: Hex32; // 0x00.. until the buyer accepts
+  buyerTokenHash?: Hex32; // SHA-256 of the per-agreement buyer bearer token (token itself is only in the share link)
+  buyerAddress?: string;
+  acceptance?: { address: string; message: string; signature: string; identity: string; signType: string; at: string };
+  nodeFunding?: { address: string; amount: string; txHash: string; at: string };
   lenderPubkey: string;
   lenderCkbPubkey: string;
   x0: Hex32;

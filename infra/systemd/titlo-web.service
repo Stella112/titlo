@@ -1,0 +1,15 @@
+[Unit]
+Description=Titlo web app (Next.js standalone, testnet)
+After=network-online.target titlo-api.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/titlo/web/apps/web
+Environment=NODE_ENV=production PORT=3200 HOSTNAME=127.0.0.1 NEXT_TELEMETRY_DISABLED=1 NODE_PATH=/opt/titlo/web/node_modules/.pnpm/node_modules
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=3
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

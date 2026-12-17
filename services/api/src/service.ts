@@ -1,10 +1,10 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   applyPaid, chainInvoiceParams, chainRoot, holdInvoiceParams, linkAt, markIssued, minUnits, newChainState,
   planHold, planInvoice, priceFor, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan,
 } from "@titlo/core";
-import { FiberClient, FiberRpcError, type Hex } from "@titlo/fiber";
-import { ccc, readRecord, writeRecord, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
+import { acceptanceMessage, ccc, readRecord, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { verifyLink } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
@@ -25,12 +25,31 @@ export interface CreateAgreementInput {
   cashPrice: bigint;
   hpPrice: bigint;
   deposit: bigint;
-  buyerPubkey: string;
-  buyerLockHash: Hex32;
+  buyerPubkey?: string;
+  buyerLockHash?: Hex32;
 }
+
+const ZERO32 = ("0x" + "00".repeat(32)) as Hex32;
+/** Testnet starter funds sent once per agreement to the buyer's browser-node CKB key, so it can open its channel to the hub. */
+export const NODE_FUNDING_SHANNONS = 600n * 100_000_000n;
 
 export class TitloService {
   private lenderPubkey = "";
+  /** Hub node the browser connects to over WSS (set from config). */
+  hub = { pubkey: "", peerId: "", wssAddr: "", feePpm: "0x3e8", tlcExpiryDelta: "0xdbba00" };
+  /**
+   * Hub connection info for browser nodes, plus a send_payment hop hint for the hub->lender channel
+   * (a fresh browser node may not have that channel in its gossip graph yet; README v0.10.1 `hop_hints`).
+   */
+  async hubInfo() {
+    let hopHints: { pubkey: string; channel_outpoint: string; fee_rate: string; tlc_expiry_delta: string }[] = [];
+    try {
+      const r = await this.fiber.listChannels({ pubkey: this.hub.pubkey });
+      const ch = r.channels.find((c) => /ready/i.test(channelStateName(c.state)));
+      if (ch?.channel_outpoint) hopHints = [{ pubkey: this.hub.pubkey, channel_outpoint: ch.channel_outpoint, fee_rate: this.hub.feePpm, tlc_expiry_delta: this.hub.tlcExpiryDelta }];
+    } catch { hopHints = []; }
+    return { network: "testnet", hub_pubkey: this.hub.pubkey, hub_wss_multiaddr: this.hub.wssAddr ? `${this.hub.wssAddr}/p2p/${this.hub.peerId}` : null, lender_node_pubkey: this.lenderPubkey, node_funding_ckb: (NODE_FUNDING_SHANNONS / 100_000_000n).toString(), hop_hints: hopHints };
+  }
   private ckbQueue: Promise<unknown> = Promise.resolve();
   constructor(private readonly store: Store, private readonly fiber: FiberClient, private readonly ckb: ccc.Signer & { publicKey: string }) {}
 
@@ -61,7 +80,91 @@ export class TitloService {
   }
   private seed(a: AgreementRec) { return this.store.decryptSeed(a.seedEnc); }
 
-  async createAgreement(i: CreateAgreementInput): Promise<AgreementRec> {
+  /** Constant-time check of a per-agreement buyer token. */
+  buyerTokenOk(id: string, token: string): boolean {
+    const a = this.store.get(id);
+    if (!a?.buyerTokenHash || !token) return false;
+    const h = Buffer.from(createHash("sha256").update(token).digest());
+    const want = Buffer.from(a.buyerTokenHash.slice(2), "hex");
+    return h.length === want.length && timingSafeEqual(h, want);
+  }
+
+  private agreementBody(a: AgreementRec): AgreementBody {
+    return {
+      agreement_id: a.id, network: "testnet", lender_pubkey: a.lenderCkbPubkey, lender_node_pubkey: a.lenderPubkey, x0: a.x0, n: a.n,
+      unit_price: a.unitPrice, cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, buyer_lock_hash: a.buyerLockHash,
+      asset_type: a.assetType, threshold: `${a.threshold.num}/${a.threshold.den}`,
+      ...(a.acceptance ? { buyer_acceptance: { address: a.acceptance.address, message: a.acceptance.message, signature: a.acceptance.signature, identity: a.acceptance.identity, sign_type: a.acceptance.signType } } : {}),
+    };
+  }
+
+  acceptanceText(id: string) {
+    const a = this.must(id);
+    return acceptanceMessage({ agreement_id: a.id, x0: a.x0, n: a.n, unit_price: a.unitPrice, hp_price: a.hpPrice, deposit: a.deposit });
+  }
+
+  /**
+   * Buyer accepts with a CKB wallet signature (JoyID passkey). Verified with CCC Signer.verifyMessage,
+   * then the lender writes the agreement cell (with the buyer's lock hash + acceptance) to CKB testnet.
+   */
+  async accept(id: string, i: { address: string; signature: string; identity: string; signType: string }) {
+    const a = this.must(id);
+    if (a.acceptance) throw new ApiError("invalid_input", "agreement already accepted", { agreement_tx: a.onchain.agreementTx });
+    const message = this.acceptanceText(id);
+    const sig = new ccc.Signature(i.signature, i.identity, i.signType as ccc.SignerSignType);
+    let ok = false;
+    try { ok = await ccc.Signer.verifyMessage(message, sig); } catch { ok = false; }
+    if (!ok) throw new ApiError("not_authorised", "acceptance signature does not verify");
+    let lock: ccc.Script;
+    try { lock = (await ccc.Address.fromString(i.address, this.ckb.client)).script; }
+    catch { throw new ApiError("invalid_input", "not a CKB testnet address"); }
+    if (!i.address.startsWith("ckt1")) throw new ApiError("invalid_input", "testnet (ckt1) address required");
+    a.buyerAddress = i.address;
+    a.buyerLockHash = lock.hash() as Hex32;
+    a.acceptance = { address: i.address, message, signature: i.signature, identity: i.identity, signType: i.signType, at: now() };
+    await this.store.save();
+    const w = await this.chainWrite("agreement", this.agreementBody(a));
+    a.onchain.agreementTx = w.txHash;
+    await this.store.save();
+    return { agreement_id: a.id, buyer_lock_hash: a.buyerLockHash, agreement_tx: w.txHash, explorer: w.explorer };
+  }
+
+  /** Register the buyer's browser Fiber node (used for refunds by keysend). */
+  async registerNode(id: string, nodePubkey: string) {
+    const a = this.must(id);
+    a.buyerPubkey = nodePubkey;
+    await this.store.save();
+    return { agreement_id: a.id, buyer_node_pubkey: nodePubkey };
+  }
+
+  /**
+   * Testnet only: once per agreement, the lender wallet sends starter CKB to the buyer's browser-node key
+   * so it can open its own channel to the hub (logged demo fallback for JoyID external funding).
+   */
+  async fundNode(id: string, address: string) {
+    const a = this.must(id);
+    if (a.nodeFunding) return { ...a.nodeFunding, explorer: EXPLORER + a.nodeFunding.txHash, already: true };
+    if (!address.startsWith("ckt1")) throw new ApiError("invalid_input", "testnet (ckt1) address required");
+    let lock: ccc.Script;
+    try { lock = (await ccc.Address.fromString(address, this.ckb.client)).script; }
+    catch { throw new ApiError("invalid_input", "not a CKB testnet address"); }
+    const run = async () => {
+      const tx = ccc.Transaction.from({ outputs: [{ lock, capacity: NODE_FUNDING_SHANNONS }], outputsData: ["0x"] });
+      await tx.completeInputsByCapacity(this.ckb);
+      await tx.completeFeeBy(this.ckb);
+      const h = await this.ckb.sendTransaction(tx);
+      await waitCommitted(this.ckb.client, h, 180_000);
+      return h;
+    };
+    const p = this.ckbQueue.then(run, run);
+    this.ckbQueue = p.catch(() => undefined);
+    const txHash = await p;
+    a.nodeFunding = { address, amount: NODE_FUNDING_SHANNONS.toString(), txHash, at: now() };
+    await this.store.save();
+    return { ...a.nodeFunding, explorer: EXPLORER + txHash, already: false };
+  }
+
+  async createAgreement(i: CreateAgreementInput): Promise<AgreementRec & { buyerToken: string }> {
     if (i.hpPrice < i.cashPrice) throw new ApiError("invalid_input", "hire-purchase price must be >= cash price");
     if (i.deposit + BigInt(i.n) * i.unitPrice !== i.hpPrice)
       throw new ApiError("invalid_input", "deposit + n × unitPrice must equal hpPrice", {
@@ -75,26 +178,26 @@ export class TitloService {
       deposit: i.deposit.toString(),
       // CLAUDE.md §3: Protected after half; three-fifths for vehicles.
       threshold: i.assetType === "car" ? { num: 3, den: 5 } : { num: 1, den: 2 },
-      buyerPubkey: i.buyerPubkey, buyerLockHash: i.buyerLockHash, lenderPubkey: this.lenderPubkey, lenderCkbPubkey: this.ckb.publicKey,
+      buyerPubkey: i.buyerPubkey ?? "", buyerLockHash: i.buyerLockHash ?? ZERO32, buyerTokenHash: undefined, lenderPubkey: this.lenderPubkey, lenderCkbPubkey: this.ckb.publicKey,
       x0: await chainRoot(seed, id, i.n), seedEnc: this.store.encryptSeed(seed),
       chain: newChainState(i.n), invoices: [], receipts: [], refunds: [], returns: [], tenders: [],
       onchain: { anchors: [], errors: [] },
     };
+    const buyerToken = randomBytes(24).toString("hex");
+    a.buyerTokenHash = bytesToHex(createHash("sha256").update(buyerToken).digest()) as Hex32;
     this.store.put(a);
     await this.store.save();
-    const body: AgreementBody = {
-      agreement_id: a.id, network: "testnet", lender_pubkey: a.lenderCkbPubkey, lender_node_pubkey: a.lenderPubkey, x0: a.x0, n: a.n,
-      unit_price: a.unitPrice, cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, buyer_lock_hash: a.buyerLockHash,
-      asset_type: a.assetType, threshold: `${a.threshold.num}/${a.threshold.den}`,
-    };
-    const w = await this.chainWrite("agreement", body);
-    a.onchain.agreementTx = w.txHash;
-    await this.store.save();
-    return a;
+    // With a known buyer lock (API/e2e use) the agreement cell is written now; otherwise when the buyer accepts.
+    if (i.buyerLockHash) {
+      const w = await this.chainWrite("agreement", this.agreementBody(a));
+      a.onchain.agreementTx = w.txHash;
+      await this.store.save();
+    }
+    return { ...a, buyerToken };
   }
 
   publicView(a: AgreementRec) {
-    const { seedEnc: _secret, chain, ...rest } = a;
+    const { seedEnc: _secret, buyerTokenHash: _t, buyerToken: _bt, chain, ...rest } = a as AgreementRec & { buyerToken?: string };
     return { ...rest, chain: { n: chain.n, last: chain.last } };
   }
 
@@ -217,6 +320,7 @@ export class TitloService {
       const paid = a.receipts.reduce((s, r) => s + BigInt(r.amount), 0n);
       const already = a.refunds.filter((r) => r.kind === "keysend" && r.status === "Success").reduce((s, r) => s + BigInt(r.amount), 0n);
       if (amount > paid - already) throw new ApiError("limit_exceeded", "refund exceeds amount paid", { paid: (paid - already).toString() });
+      if (!a.buyerPubkey) throw new ApiError("invalid_input", "buyer Fiber node not registered yet (POST /agreements/{id}/node)");
       const records: Record<Hex, Hex> = { "0x1": hexUtf8("titlo"), "0x2": a.id, "0x3": hexUtf8(`return:${reason}`.slice(0, 64)) };
       const s = await this.fiber.sendPayment({ target_pubkey: a.buyerPubkey, amount: `0x${amount.toString(16)}`, keysend: true, custom_records: records, timeout: "0x3c", max_fee_amount: `0x${MAX_FEE.toString(16)}` });
       let p = s;

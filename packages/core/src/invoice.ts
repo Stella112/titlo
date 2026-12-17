@@ -28,6 +28,12 @@ export interface NewInvoiceParams {
   final_expiry_delta?: `0x${string}`;
   udt_type_script?: Script;
   hash_algorithm: "sha256";
+  /**
+   * Always true for Titlo invoices: Fiber v0.10.1 only accepts payer `hop_hints` for invoices with this
+   * feature (crates/fiber-lib/src/fiber/payment.rs L512-519). Browser nodes need the hub->lender hop hint
+   * until their gossip graph has synced. Build-log Correction 13.
+   */
+  allow_trampoline_routing: true;
 }
 
 interface Common {
@@ -47,6 +53,7 @@ function common(c: Common) {
     amount: toRpcHex(c.amount),
     currency: CURRENCY,
     hash_algorithm: "sha256",
+    allow_trampoline_routing: true,
   };
   if (c.description !== undefined) out.description = c.description;
   if (c.expirySec !== undefined) {

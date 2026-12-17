@@ -1,0 +1,90 @@
+"use client";
+import { use, useEffect, useState } from "react";
+import { api, buyerToken, ckb, EXPLORER_TX, type Agreement } from "@/lib/api";
+import { prefetchFiber } from "@/lib/fiber";
+
+export default function ContractPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const [a, setA] = useState<Agreement | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const [token, setToken] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+
+  const load = () => api<Agreement>("GET", `/agreements/${id}`).then(setA).catch((e) => setErr(e.message));
+  useEffect(() => {
+    setToken(buyerToken(id));
+    load();
+    api<{ message: string }>("GET", `/agreements/${id}/acceptance-message`).then((m) => setMessage(m.message)).catch(() => undefined);
+    prefetchFiber(); // start downloading the browser Fiber node while the buyer reads the contract
+  }, [id]);
+
+  async function acceptWithJoyId() {
+    setErr(""); setBusy("Opening JoyID…");
+    try {
+      const { ccc } = await import("@ckb-ccc/core");
+      const { JoyId } = await import("@ckb-ccc/joy-id");
+      const signer = new JoyId.CkbSigner(new ccc.ClientPublicTestnet(), "Titlo (testnet)", `${location.origin}/icon.svg`);
+      await signer.connect();
+      const address = await signer.getRecommendedAddress();
+      setBusy("Sign the agreement in JoyID…");
+      const sig = await signer.signMessage(message);
+      setBusy("Recording acceptance on CKB testnet (≈30 s)…");
+      await api("POST", `/agreements/${id}/accept`, { token: token!, body: { address, signature: sig.signature, identity: sig.identity, sign_type: sig.signType } });
+      await load();
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+
+  if (err && !a) return <main><p className="badge bad">{err}</p></main>;
+  if (!a) return <main><p className="muted">Loading agreement…</p></main>;
+  const st = a.status;
+  const pct = Math.min(100, Number((BigInt(st.total_paid) * 1000n) / BigInt(a.hpPrice)) / 10);
+  const thr = (a.threshold.num / a.threshold.den) * 100;
+  const extra = BigInt(a.hpPrice) - BigInt(a.cashPrice);
+  return (
+    <main>
+      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Amounts in testnet CKB</span></div>
+      <h1>{a.assetDescription}</h1>
+      <p className="muted">Hire-purchase agreement · {a.assetType}</p>
+
+      <div className="card">
+        <div className="row"><span>Cash price</span><span>{ckb(a.cashPrice)}</span></div>
+        <div className="row"><span>Hire-purchase price</span><span>{ckb(a.hpPrice)}</span></div>
+        <div className="row"><span>Cost of paying in instalments</span><span>{ckb(extra)}</span></div>
+        <div className="row"><span>Deposit</span><span>{ckb(a.deposit)}</span></div>
+        <div className="row"><span>Instalments</span><span>{a.n} × {ckb(a.unitPrice)} (1 per day)</span></div>
+        <div className="row"><span>Protected after</span><span>{a.threshold.num}/{a.threshold.den} of the price paid</span></div>
+      </div>
+
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>In plain words</h2>
+        <p>You pay {ckb(a.unitPrice)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, you are <b>Protected</b> (Hire-Purchase Act s.9): the item cannot be taken back without a court order. When the last instalment is paid, the title passes to you.</p>
+        <p className="muted">Terms summary generated from the agreement data. Not legal advice.</p>
+      </div>
+
+      <div className="card">
+        <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${thr}%` }} /></div>
+        <p className="muted">{ckb(st.total_paid)} of {ckb(a.hpPrice)} paid · {st.units_paid}/{a.n} days {st.protected && <span className="badge ok">Protected</span>}</p>
+      </div>
+
+      {a.acceptance ? (
+        <div className="card">
+          <p><span className="badge ok">Accepted</span> by <span className="mono">{a.acceptance.address}</span></p>
+          {a.onchain.agreementTx && <p className="muted">Agreement on CKB testnet: <a href={EXPLORER_TX + a.onchain.agreementTx} target="_blank" rel="noreferrer" className="mono">{a.onchain.agreementTx.slice(0, 18)}…</a></p>}
+          <a className="btn" href={`/a/${id}/pay`}>Pay instalments</a>
+        </div>
+      ) : token ? (
+        <div className="card">
+          <p className="muted">You will sign this text with your JoyID passkey (no seed phrase):</p>
+          <p className="mono">{message}</p>
+          <button onClick={acceptWithJoyId} disabled={!!busy || !message}>{busy || "Accept with JoyID (testnet)"}</button>
+        </div>
+      ) : (
+        <p className="muted">Open the link your lender shared to accept this agreement.</p>
+      )}
+      {err && <p className="badge bad">{err}</p>}
+      <p className="muted"><a href={`/sim/bike/${id}`}>Bike controller simulator</a> <span className="badge sim">Simulated</span></p>
+    </main>
+  );
+}

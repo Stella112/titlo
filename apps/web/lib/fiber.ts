@@ -1,0 +1,42 @@
+// Browser Fiber node (fiber-js 0.10.1, WASM) connected to the Titlo hub over WSS.
+export const FIBER_JS_URL = "/fiber/fiber-js-0.10.1.js";
+export const CKB_RPC = "https://testnet.ckbapp.dev/";
+
+type FiberMod = { Fiber: new () => FiberNode };
+export interface FiberNode {
+  start(config: string, fiberKey: Uint8Array, ckbKey?: Uint8Array, chainSpec?: string, logLevel?: string, dbPrefix?: string): Promise<void>;
+  getDefaultConfig(network: "testnet", ckbRpcUrl: string): string;
+  invokeCommand(name: string, args?: unknown[]): Promise<any>;
+  stop(): Promise<void>;
+}
+
+/** Warm the HTTP cache for the 16.6 MB bundle (called from the contract page while the buyer reads). */
+export function prefetchFiber() {
+  fetch(FIBER_JS_URL, { cache: "force-cache" }).catch(() => undefined);
+}
+
+let mod: Promise<FiberMod> | null = null;
+function loadFiber(): Promise<FiberMod> {
+  // Dynamic import of a static same-origin file, kept out of the bundler on purpose.
+  mod ??= (new Function("u", "return import(u)") as (u: string) => Promise<FiberMod>)(FIBER_JS_URL);
+  return mod;
+}
+
+export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Array }, hubWss: string, log: (s: string) => void): Promise<FiberNode> {
+  if (!crossOriginIsolated) throw new Error("page is not cross-origin isolated (SharedArrayBuffer unavailable)");
+  log("loading fiber-js 0.10.1 (WASM)…");
+  const { Fiber } = await loadFiber();
+  const YAML = await import("yaml");
+  const fiber = new Fiber();
+  const doc = YAML.parseDocument(fiber.getDefaultConfig("testnet", CKB_RPC), { schema: "failsafe" });
+  // Browser nodes cannot dial TCP bootnodes; use the Titlo hub over WSS (fiber-js README).
+  doc.setIn(["fiber", "listening_addr"], "/ip4/127.0.0.1/tcp/8228");
+  doc.setIn(["fiber", "bootnode_addrs"], [hubWss]);
+  doc.setIn(["fiber", "announce_listening_addr"], false);
+  log("starting browser node…");
+  await fiber.start(doc.toString({ lineWidth: 0 }), keys.fiber, keys.ckb, undefined, "info", "/titlo-buyer");
+  return fiber;
+}
+
+export const hex = (n: bigint) => "0x" + n.toString(16);
+export const isReady = (c: any) => /ready/i.test(typeof c?.state === "string" ? c.state : c?.state?.state_name ?? "");
