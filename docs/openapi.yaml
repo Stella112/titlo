@@ -289,12 +289,16 @@
     },
     "/agreements/{id}/statement": {
       "get": {
-        "summary": "Statement of account (payments, refunds, returns, tenders, totals). s.6 layout pending product doc.",
+        "summary": "Hire-Purchase Act statement signed by the lender's CKB key: s.6 (paid / due and unpaid / to become payable), s.9 status (paid or tendered vs threshold), s.9(2) sum recoverable, receipts as evidence.",
         "tags": [
-          "public"
+          "buyer"
         ],
-        "x-access": "public",
-        "security": [],
+        "x-access": "buyer",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "id",
@@ -307,6 +311,38 @@
             "description": "Agreement id"
           }
         ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/statements/verify": {
+      "post": {
+        "summary": "Check a signed statement: the signature must verify and the signer must be the lender recorded for the agreement.",
+        "tags": [
+          "public"
+        ],
+        "x-access": "public",
+        "security": [],
         "responses": {
           "200": {
             "description": "OK",

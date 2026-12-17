@@ -18,7 +18,6 @@ J='-H content-type:application/json'
 # public
 curl $B/agreements/$AG
 curl $B/agreements/$AG/status
-curl $B/agreements/$AG/statement
 curl $B/agreements/$AG/receipts
 curl $B/agreements/$AG/onchain
 curl $B/agreements/$AG/acceptance-message
@@ -78,3 +77,21 @@ curl -s -X POST $API/agreements -H "authorization: Bearer $LENDER" -H 'content-t
   "asset_type":"bike","asset_description":"E-bike (testnet)","n":4,"currency":"tNGN",
   "unit_price":"50000","cash_price":"250000","hp_price":"300000","deposit":"100000"}'
 ```
+
+## Hire-Purchase Act statement (s.6 / s.9 / s.9(2))
+
+`GET /agreements/{id}/statement` needs the buyer's token (from the agreement link `#k=…`) or a lender key. It returns a statement signed by the lender's CKB key:
+
+- `s6`: (a) amount paid, with receipts; (b) instalments due and unpaid, each with its due date; (c) instalments still to become payable, with first and last due dates. The schedule is one instalment a day from acceptance, and grace days shift it.
+- `s9`: paid or tendered against the threshold (1/2, or 3/5 for vehicles), and whether a court order is now required to repossess.
+- `s9_2`: the sum recoverable if the goods are taken without a court order: deposit plus instalments received, less refunds already made.
+- `evidence`: receipts, refunds, returns, tenders and anchors.
+
+Anyone can check the signature. The signer must be the lender recorded for the agreement:
+
+```bash
+curl -s $B/agreements/$AG/statement -H "authorization: Bearer $BUYER_TOKEN" > statement.json
+curl -s -X POST $B/statements/verify -H 'content-type: application/json' --data @statement.json   # {"ok":true,...}
+```
+
+`GET /agreements/{id}/status` also returns `tendered`, `paid_or_tendered`, `percent_complete`, `protected_by_receipts` and `title_released`. `protected` follows s.9 ("paid or tendered"). The on-chain Protected cell is written only when receipts alone reach the threshold, so anyone can re-check it from the chain.

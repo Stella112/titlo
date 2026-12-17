@@ -1,6 +1,7 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { verifyLink } from "@titlo/core";
+import { verifyStatement } from "@titlo/ckb";
 import { ApiError, toEnvelope } from "./errors.js";
 import type { TitloService } from "./service.js";
 import type { Audit, LenderKey } from "./audit.js";
@@ -112,7 +113,14 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     reply.status(201);
     return svc.requestGrace(id, b.days, b.reason);
   });
-  app.get(`${P}/agreements/:id/statement`, { preHandler: auth("public") }, async (req) => svc.statement(parse(schemas.idParam, req.params).id));
+  app.post(`${P}/statements/verify`, { preHandler: auth("public") }, async (req) => {
+    // The signer must be the lender recorded for this agreement (not whatever key the statement names).
+    const b = req.body as { lender_sig?: unknown; agreement?: { id?: string } } | undefined;
+    if (!b || typeof b !== "object" || typeof b.agreement?.id !== "string") throw new ApiError("invalid_input", "body must be a signed statement");
+    const lenderPubkey = (svc.publicViewById(b.agreement.id) as { lenderCkbPubkey: string }).lenderCkbPubkey;
+    return { ...(await verifyStatement(b as any, lenderPubkey)), lender_pubkey: lenderPubkey };
+  });
+  app.get(`${P}/agreements/:id/statement`, { preHandler: auth("buyer") }, async (req) => svc.statement(parse(schemas.idParam, req.params).id));
   app.post(`${P}/agreements/:id/share`, { preHandler: auth("buyer") }, async (req) => svc.share(parse(schemas.idParam, req.params).id));
   // Public: the chain (titlo-lock) only accepts the true x_N and only pays out to the buyer's lock.
   app.post(`${P}/agreements/:id/release`, { preHandler: auth("public") }, async (req) => {

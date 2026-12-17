@@ -4,8 +4,8 @@ import {
   planHold, planInvoice, priceFor, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { acceptanceMessage, ccc, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
-import { verifyLink } from "@titlo/core";
+import { acceptanceMessage, ccc, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 import type { EventType, Webhooks } from "./webhooks.js";
@@ -301,7 +301,9 @@ export class TitloService {
     const refunded = a.refunds.filter((r) => r.kind === "keysend" && r.status === "Success").reduce((s, r) => s + BigInt(r.amount), 0n);
     const total = BigInt(a.deposit) + paid - refunded;
     const hp = BigInt(a.hpPrice);
-    const isProtected = total * BigInt(a.threshold.den) >= hp * BigInt(a.threshold.num);
+    // s.9: "paid or tendered" (docs/product.md). The on-chain Protected cell is written only when receipts alone reach it.
+    const s9 = s9Status(this.statementInput(a));
+    const isProtected = s9.reached;
     let next: number | null = null;
     try { next = minUnits(a.chain); } catch { next = null; }
     return {
@@ -318,10 +320,27 @@ export class TitloService {
       remaining: (hp - total > 0n ? hp - total : 0n).toString(),
       threshold: `${a.threshold.num}/${a.threshold.den}`,
       protected: isProtected,
+      protected_by_receipts: s9.reached_by_receipts_alone,
+      tendered: s9.tendered.toString(),
+      paid_or_tendered: s9.paid_or_tendered.toString(),
+      percent_complete: s9.percent_of_hp_price,
+      title_released: !!a.onchain.title?.releaseTx,
       min_units_next_invoice: next,
       holds_pending: a.invoices.filter((x) => x.kind === "hold" && x.state === "Received").map((x) => ({ day: x.preimageIndex, payment_hash: x.paymentHash, deadline: x.holdDeadline })),
       completed: a.chain.last === a.n,
       onchain: { agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null, anchors: a.onchain.anchors.map((x) => ({ j: x.j, tx: x.txHash })), title_spore: a.onchain.title?.sporeId ?? null, title_release_tx: a.onchain.title?.releaseTx ?? null },
+    };
+  }
+
+  /** Inputs for the Hire-Purchase Act computations (packages/core/src/statements.ts). */
+  statementInput(a: AgreementRec, asOf = Date.now()): StatementInput {
+    return {
+      n: a.n, unitPrice: BigInt(a.unitPrice), deposit: BigInt(a.deposit), hpPrice: BigInt(a.hpPrice), cashPrice: BigInt(a.cashPrice),
+      threshold: a.threshold, start: Date.parse(a.acceptance?.at ?? a.createdAt), asOf, unitsPaid: a.chain.last,
+      receipts: a.receipts.map((r) => ({ j: r.j, units: r.units, amount: BigInt(r.amount), at: r.paidAt })),
+      refunds: a.refunds.filter((r) => r.kind === "keysend" && r.status === "Success").map((r) => ({ amount: BigInt(r.amount), at: r.at, reason: r.reason })),
+      tenders: a.tenders.map((t) => ({ amount: BigInt(t.amount), at: t.at, method: t.method })),
+      graceDays: (a.grace ?? []).reduce((s, g) => s + g.days, 0),
     };
   }
 
@@ -517,43 +536,43 @@ export class TitloService {
   publicBase = "https://titlo.16-61-50-207.sslip.io";
 
   /**
-   * Statement of account (testnet). Facts only, from receipts/refunds/tenders/returns.
-   * The statutory s.6 layout and the s.9(2) refund formula await the product doc (build-log: UNVERIFIED).
+   * Hire-Purchase Act statement (testnet), signed by the lender's CKB key: s.6 (paid / due and unpaid / to become payable),
+   * s.9 (paid or tendered vs threshold) and s.9(2) (sum recoverable). Computed in packages/core/src/statements.ts.
    */
-  statement(id: string) {
+  async statement(id: string) {
     const a = this.must(id);
-    const st = this.status(id);
-    return {
-      title: "Statement of account (testnet)",
+    const input = this.statementInput(a);
+    const big = (v: unknown): unknown => typeof v === "bigint" ? v.toString() : Array.isArray(v) ? v.map(big) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, big(x)])) : v;
+    const body = big({
+      title: "Statement under the Hire-Purchase Act (Cap H4) s.6, with s.9 status — testnet",
       generated_at: now(),
       network: "testnet",
-      currency: a.currency === "tNGN" ? "tNGN (testnet), amounts in base units (100 = 1 tNGN)" : "CKB (testnet), amounts in shannons (1 CKB = 100000000)",
+      ...this.currencyOf(a),
       agreement: {
         id: a.id, asset_type: a.assetType, asset_description: a.assetDescription, created_at: a.createdAt,
         cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, instalments: a.n, instalment_amount: a.unitPrice,
-        cost_of_credit: (BigInt(a.hpPrice) - BigInt(a.cashPrice)).toString(),
+        cost_of_credit: (BigInt(a.hpPrice) - BigInt(a.cashPrice)).toString(), x0: a.x0,
         buyer_accepted_at: a.acceptance?.at ?? null, buyer_address: a.buyerAddress ?? null,
-        agreement_tx: a.onchain.agreementTx ?? null,
+        lender_pubkey: a.lenderCkbPubkey, agreement_tx: a.onchain.agreementTx ?? null,
       },
-      payments: a.receipts.map((r) => ({ j: r.j, units: r.units, amount: r.amount, paid_at: r.paidAt, payment_hash: r.paymentHash, receipt: r.link })),
-      refunds: a.refunds.map((r) => ({ kind: r.kind, amount: r.amount, reason: r.reason, status: r.status, at: r.at, payment_hash: r.paymentHash })),
-      returns: a.returns.map((r) => ({ id: r.id, reason: r.reason, refund_amount: r.refundAmount, status: r.status, at: r.requestedAt, tx: r.txHash ?? null })),
-      tenders: a.tenders.map((t) => ({ id: t.id, amount: t.amount, method: t.method, at: t.at, record_hash: t.recordHash, tx: t.txHash ?? null })),
-      totals: {
-        deposit: a.deposit, instalments_paid: st.instalments_paid, refunded: st.refunded, total_paid: st.total_paid,
-        remaining: st.remaining, units_paid: st.units_paid, units_total: st.units_total,
-      },
-      protection: {
-        threshold: st.threshold, protected: st.protected,
-        rule: a.threshold.num === 3 ? "Protected after three-fifths of the price is paid (vehicles)" : "Protected after half of the price is paid",
+      s6: s6Statement(input),
+      s9: s9Status(input),
+      s9_2: s92Refund(input),
+      evidence: {
+        receipts: a.receipts.map((r) => ({ j: r.j, units: r.units, amount: r.amount, paid_at: r.paidAt, payment_hash: r.paymentHash, receipt: r.link })),
+        refunds: a.refunds.map((r) => ({ kind: r.kind, amount: r.amount, reason: r.reason, status: r.status, at: r.at, payment_hash: r.paymentHash })),
+        returns: a.returns.map((r) => ({ id: r.id, reason: r.reason, refund_amount: r.refundAmount, status: r.status, at: r.requestedAt, tx: r.txHash ?? null })),
+        tenders: a.tenders.map((t) => ({ id: t.id, amount: t.amount, method: t.method, at: t.at, record_hash: t.recordHash, tx: t.txHash ?? null })),
+        anchors: a.onchain.anchors.map((x) => ({ j: x.j, tx: x.txHash })),
         protected_tx: a.onchain.protectedTx ?? null,
       },
       notes: [
-        "Each payment's receipt is a SHA-256 hash-chain link; anyone can verify it against the agreement on CKB testnet (/verify).",
-        "Statutory statement format (Hire-Purchase Act s.6) and s.9(2) refund computation: pending product doc; not shown.",
-        "Testnet only. No real money.",
+        "Each receipt is a SHA-256 hash-chain link; anyone can check it against x0 in the agreement record on CKB testnet (/verify).",
+        "Signed by the lender's CKB key over the canonical JSON of this statement (prefix titlo-statement-v1:). Check with POST /api/v1/statements/verify.",
+        "Facts and arithmetic only, not legal advice. Testnet only. No real money.",
       ],
-    };
+    }) as Record<string, unknown>;
+    return signStatement(this.ckb, body);
   }
 
   /** Public, verifiable history: one /verify link per receipt (no secrets; receipts are the buyer's to share). */
@@ -596,7 +615,7 @@ export class TitloService {
 
   /** Write the Protected record once total paid crosses the threshold (CLAUDE.md 6.3). Idempotent. */
   private async maybeProtect(a: AgreementRec) {
-    if (a.onchain.protectedTx || a.chain.last < 1 || !this.status(a.id).protected) return;
+    if (a.onchain.protectedTx || a.chain.last < 1 || !this.status(a.id).protected_by_receipts) return;
     const j = a.chain.last;
     const w = await this.chainWrite("protected", { agreement_id: a.id, j, x_j: await linkAt(this.seed(a), a.id, a.n, j), threshold: `${a.threshold.num}/${a.threshold.den}` });
     a.onchain.protectedTx = w.txHash;

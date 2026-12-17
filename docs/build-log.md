@@ -771,3 +771,67 @@ Started 2026-12-17 ~22:57 UTC with Maris's go-ahead.
 - The first run failed at "buyer balance up". The test helper picked the first ChannelReady channel to the hub, which is now the tNGN channel, so it never saw the CKB refund. This is a test bug, not an API bug.
 - The helper now picks the CKB channel (no `funding_udt_type_script`). On rerun all checks pass, including the CKB keysend return refund and the tender.
 - `docs/openapi.yaml` regenerated (30 operations).
+
+---
+
+## Product doc received (2026-12-17 ~23:30 UTC)
+
+Maris pasted the full product description. It is saved as `docs/product.md` and is the source of truth for product details (CLAUDE.md §3; this closes the "product doc link" open input).
+
+### Provider change for AI (Phase 10): Fortytwo instead of Anthropic
+- Maris decided "Use Fortytwo" (2026-12-17). This supersedes CLAUDE.md §4.3 "LLM: Anthropic API via `ANTHROPIC_API_KEY`".
+- Facts come from the public docs at docs.fortytwo.network, read 2026-12-17:
+  - API: OpenAI Chat Completions compatible at `https://api.fortytwo.network/v1`, with `Authorization: Bearer $FORTYTWO_API_KEY`. Keys start `sk-ft-v1-`. Server-side only (no browser CORS).
+  - Models: `qwen/qwen4-35b-a3b` and `deepseek/deepseek-v4.1-flash-1017`. `response_format` `json_schema` with `strict: true` is supported.
+  - Limit: 30 requests/min at the starting tier.
+  - Not documented: typical latency.
+- The key goes in `/opt/titlo/secrets/api.env` as `FORTYTWO_API_KEY`. It was not present at 23:35 UTC.
+- **UNVERIFIED:** output quality in Pidgin, Yoruba and Hausa. It will be checked when Phase 10 runs.
+
+### Product doc vs build
+**Done or consistent**
+- Chain receipts, holds (settle, cancel, expiry), keysend rebates and tNGN token channels.
+- Agreement, anchor, Protected, tender and return records; title Spore and deposit under titlo-lock with paths x_N, 2-of-2 and timelock; tNGN xUDT.
+- MCP resources and prompts, webhooks and the error envelope.
+
+**Fixed in 2b (below)**
+- `titlo_get_status` now returns tendered, % complete and title released.
+- The statement route is now Buyer/lender, as the doc's API table says. It was public.
+- s.9 "paid or tendered" is now applied.
+
+**Gaps still open (not built), for Maris to prioritise**
+1. **Demo step 2, "Pay in naira":** the browser node pays in CKB only (Phase 9b). tNGN from the phone needs a tNGN channel for the browser node.
+2. **Cooling-off window:** the doc wants holds by default for the first 7 days. The build makes a hold only when one is requested (`kind: "hold"`), so a return inside the window refunds only the days that were held.
+3. **Deposit release on return:** the doc says the deposit releases on a return, both inside and after the window. The build releases the deposit only on x_N. The doc's own mechanism for an agreed return is titlo-lock path (b), lender + buyer signatures, which needs a JoyID co-sign. Not wired.
+4. **Tender:** the doc says "buyer-signed". The build's tender record is signed by the lender's key on the buyer's authenticated request (buyer token, no buyer signature).
+5. **Lender audit records:** the doc says "anchored on CKB". The build keeps `audit.jsonl` on the server.
+6. **MCP tools:** 14 of 16. `titlo_check_contract` and `titlo_build_rights_pack` come with Phase 10.
+7. **`GET /schemes/{id}/summary`:** Phase 12 (COULD).
+8. **Public verifier page:** it does not yet show tendered and refunded totals or the s.6 statement. The doc's verifier section mentions both.
+9. **`titlo_create_agreement`:** the doc's version returns the agreement cell, title Spore and deposit cell. The build writes the agreement cell when the buyer lock is known and mints title + deposit when the buyer accepts.
+
+**Doc facts superseded by source**
+- `final_expiry_delta` minimum: the doc says 16 h; Fiber v0.10.1 source gives 9,600,000 ms (Correction 1).
+- Hash chain: the doc's x_N = H(seed) is satisfied by the build's x_N = SHA256(seed ‖ agreement_id) (CLAUDE.md §6.1).
+
+## Phase 2b: Hire-Purchase Act statements (MUST, completes Phase 2)
+- **`packages/core/src/statements.ts`:** pure functions with integer arithmetic.
+  - `s6Statement`: (a) amount paid with receipts; (b) instalments due and unpaid with due dates; (c) instalments to become payable with first and last due dates. The schedule is one a day from acceptance, and grace days shift it.
+  - `s9Status`: paid or tendered against ½ or ⅗ of the HP price; the threshold amount rounds up; it also reports whether receipts alone reach the threshold.
+  - `s92Refund`: deposit + instalments received − refunds already made. Tenders count toward protection but are not refunded.
+  - **UNVERIFIED:** the s.6 heads (a)/(b)/(c) follow the s.6(1) wording as commonly cited. They have not been checked against the text of Cap H4, and the doc only says "signed statement of payments".
+- **Tests:** vitest 42/42 (30 existing + 12 new). They cover below, at and above the threshold; tender counting; refunds; ⅗ with round-up; inconsistent terms rejected; s.9(2) excluding tenders; due/unpaid/future dates; grace; prepaid; completed; list caps.
+- **API**
+  - `GET /agreements/{id}/statement` is now buyer/lender only, signed by the lender's CKB key (`titlo-statement-v1:` + canonical JSON, `packages/ckb/src/statement.ts`).
+  - New public route `POST /statements/verify` checks the signature and that the signer is the lender recorded for the agreement.
+  - Status gains `tendered`, `paid_or_tendered`, `percent_complete`, `protected_by_receipts` and `title_released`. `protected` follows s.9 (paid or tendered). The on-chain Protected cell is still written only when receipts alone reach the threshold, so it stays re-checkable from the chain.
+  - MCP `titlo_get_statement` is now buyer or lender and forwards the token, and so does the statement resource.
+  - OpenAPI regenerated (31 operations). `docs/api.md` and `docs/mcp.md` updated.
+- **Live check on beam, 2026-12-17 ~23:45 UTC**, agreement `0xd0b12a5b…f390` (Phase 3 e2e: 3 units paid, 1 returned and refunded, 1 tendered):
+  - s.6 (a) paid 4.0 CKB = deposit 2 + instalments 3 − refund 1. (b) nothing due (prepaid). (c) 7 instalments, 7 CKB, due 2026-12-20 → 2026-12-26.
+  - s.9: paid or tendered 5.0 of the 6.0 threshold (41.66 %), not reached.
+  - s.9(2): 4.0 CKB.
+  - `POST /statements/verify`: genuine → `{"ok":true}`; s9_2 tampered → `{"ok":false,"reason":"signature does not verify"}`.
+  - REST without a token → 401, lender key → 200, wrong token → 401.
+  - MCP `titlo_get_statement`: no token → refused `not_authorised`; agent lender key → signed statement.
+  - **Behaviour change from Phase 7:** the statement was public then.

@@ -78,9 +78,9 @@ export function buildServer(defaultToken?: string): McpServer {
   }));
 
   s.registerTool("titlo_get_statement", {
-    title: "Get statement of account", description: "Public. Statement of account: terms, every payment with its receipt, refunds, returns, tenders, totals, protection status.",
+    title: "Get statement (s.6 / s.9)", description: "Buyer or lender. Hire-Purchase Act statement signed by the lender's CKB key: s.6 (amount paid, instalments due and unpaid with dates, amount still to become payable), s.9 status (paid or tendered vs the half / three-fifths threshold), s.9(2) sum recoverable, and the receipts as evidence. Facts only, not legal advice.",
     inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
-  }, wrap(async (a: { agreement_id: string }) => ok(await api("GET", `/agreements/${a.agreement_id}/statement`))));
+  }, wrap(async (a: { agreement_id: string }, token) => ok(await api("GET", `/agreements/${a.agreement_id}/statement`, token))));
 
   // ---------- buyer ----------
   s.registerTool("titlo_request_invoice", {
@@ -171,10 +171,10 @@ export function buildServer(defaultToken?: string): McpServer {
   // ---------- resources ----------
   const res = (name: string, suffix: string, path: (id: string) => string, description: string) =>
     s.registerResource(name, new ResourceTemplate(`titlo://agreement/{id}${suffix}`, { list: undefined }), { description, mimeType: "application/json" },
-      async (uri, vars) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await api("GET", path(String(vars.id))), null, 2) }] }));
+      async (uri, vars, extra) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await api("GET", path(String(vars.id)), (extra as { authInfo?: { token: string } }).authInfo?.token ?? defaultToken), null, 2) }] }));
   res("agreement", "", (id) => `/agreements/${id}`, "Agreement terms and status");
   res("agreement-receipts", "/receipts", (id) => `/agreements/${id}/receipts`, "All receipts (hash-chain links) with anchors");
-  res("agreement-statement", "/statement", (id) => `/agreements/${id}/statement`, "Statement of account");
+  res("agreement-statement", "/statement", (id) => `/agreements/${id}/statement`, "Hire-Purchase Act statement (s.6 / s.9); needs the buyer's or lender's token");
 
   // ---------- prompts ----------
   s.registerPrompt("explain-contract", { title: "Explain my contract", description: "Plain-language explanation of a Titlo agreement", argsSchema: { agreement_id: hex32, language: z.enum(["English", "Pidgin", "Yoruba", "Hausa"]).optional() } },
