@@ -524,3 +524,66 @@ Started 2026-12-17 ~21:45 UTC with Maris's go-ahead. Phase 5's JoyID screen reco
 - Receipt claimed as j=3 → rejected.
 - Receipt as j=4 → "Accepted: verified with 4 SHA-256 hashes" → Unlocked.
 - Permanent unlock at j=N and grace-then-lock are implemented in `apps/web/lib/bike.ts` (`bikeMode`).
+
+---
+
+## Phase 7: MCP server and REST docs (MUST)
+
+Started 2026-12-17 ~22:00 UTC with Maris's go-ahead.
+
+### Plan
+- **SDK:** `@modelcontextprotocol/sdk` 1.32.2 (version verified in Phase 0). API read from `dist/esm/server/mcp.d.ts` and `streamableHttp.d.ts`: `McpServer.registerTool/registerResource/registerPrompt`, `ResourceTemplate`, `StreamableHTTPServerTransport` in **stateless** mode (`sessionIdGenerator: undefined`; one server and transport per request), and `StdioServerTransport`. A request's bearer token is passed on to tools as `extra.authInfo` (`req.auth`).
+- **`services/mcp`:** listens on `127.0.0.1:8850`, published by Caddy at `https://titlo.16-61-50-207.sslip.io/mcp`, with a stdio entry point too. Tools call the REST API and forward the caller's bearer token, so the API's access levels (public / buyer / lender) apply unchanged.
+- **Phase 7 tools:**
+  - Public: `titlo_verify_receipt` (chain-only, via `@titlo/ckb` `verifyReceipt`), `titlo_get_agreement`, `titlo_get_status`, `titlo_get_statement`.
+  - Buyer: `titlo_request_invoice` (returns the invoice for the buyer to confirm in the app and **never pays**), `titlo_request_return`, `titlo_request_grace`, `titlo_share_history`.
+  - Resources: `titlo://agreement/{id}`, `…/receipts`, `…/statement`.
+  - Prompts: "Explain my contract", "Prepare my dispute pack", "Should I settle or cancel today's hold?".
+  - Deferred to their phases: `titlo_check_contract` and `titlo_build_rights_pack` (AI, Phase 10); the lender tools `titlo_create_agreement`, `titlo_settle_day`, `titlo_cancel_day`, `titlo_send_rebate`, `titlo_list_arrears`, `titlo_export_portfolio` (Phase 11).
+- **New API routes:**
+  - `GET /agreements/{id}/statement`: statement of account from receipts, refunds, tenders and returns, plus the threshold status. The statutory s.6 layout and the s.9(2) refund formula wait for the product doc (UNVERIFIED; not invented).
+  - `POST /agreements/{id}/share` (buyer): public verify links, one per receipt.
+- **Docs:**
+  - `docs/openapi.yaml`, OpenAPI 3.1 generated from the same zod schemas (zod 4 `z.toJSONSchema`).
+  - `docs/mcp.md` and `docs/quickstart.md`.
+  - curl examples.
+- **Gate:** MCP Inspector (CLI mode) lists the tools and runs verify, status and statement on live testnet data.
+
+### Corrections
+18. **Inspector CLI.** MCP Inspector 2.19.0's CLI flags were read from `clients/cli/build/index.js`: `--cli <url> --transport http --method … --tool-name … --tool-args-json …`, plus `--format json` and `-q`. With `--format json` the output is wrapped in `{"result": …}`.
+19. **Inspector exit codes.** For a tool result with `isError: true`, the Inspector CLI also prints `tool_is_error` to stderr and exits non-zero.
+
+### GATE: 2026-12-17 ~22:35 UTC: PASS
+
+**Setup:**
+- Client: MCP Inspector 2.19.0 CLI.
+- Server: `https://titlo.16-61-50-207.sslip.io/mcp`, the `titlo-mcp` systemd unit on 127.0.0.1:8850 behind Caddy's `handle /mcp*`. The other Caddy sites returned the same status codes before and after the change.
+
+**Lists:**
+- `tools/list`: 8 tools — `titlo_verify_receipt`, `titlo_get_agreement`, `titlo_get_status`, `titlo_get_statement`, `titlo_request_invoice`, `titlo_request_return`, `titlo_request_grace`, `titlo_share_history`.
+- `resources/templates/list`: `titlo://agreement/{id}`, `…/receipts`, `…/statement`.
+- `prompts/list`: "Explain my contract", "Prepare my dispute pack", "Should I settle or cancel today's hold?".
+
+**Live calls** (agreement `0x9c9aa693…a0ac`; its agreement cell `0x0da49e4f…63d3` is at block 23418166):
+- `titlo_verify_receipt` with x_2, j=2 → `VALID: receipt proves 2/4 instalments; paid 3 CKB (testnet) of 5 CKB (testnet); Protected.` Lender signature valid.
+- `titlo_verify_receipt` with j=3 (tampered) → `NOT VALID: hashing the receipt 3 times does not give the on-chain x0`.
+- `titlo_get_status` → `2/4 instalments; paid 3 CKB (testnet) of 5 CKB (testnet); Protected (1/2): yes.`
+- `titlo_get_statement` → payments `[(j=2, 2 units, 200000000)]`, 1 return, 1 tender. Totals: deposit 100000000 + instalments 200000000 = 300000000; remaining 200000000. Protected 1/2, protected tx `0xe5bbe187…a181`.
+- `resources/read titlo://agreement/…/receipts` → 1 receipt.
+
+**Access checks:**
+- `titlo_share_history` with no token → `isError`, `not_authorised: buyer bearer token required`.
+- The same call with the buyer key, run on the VPS → 1 receipt with a `/verify?a=0x0da49e4f…` link.
+
+**REST:** every public curl example in `docs/api.md` returns 200 against the live API. `/verify` and `/verify/chain` are both valid for x_2.
+
+**Docs:**
+- `docs/openapi.yaml`: 21 operations, generated from the zod schemas by `services/api/scripts/gen-openapi.ts`.
+- `docs/mcp.md`, `docs/quickstart.md`, `docs/api.md`.
+
+**Not run:** the Phase 3 `e2e-live` regression. This phase's API changes only add routes (statement, share), and tsc passes.
+
+**Deferred** (logged in the plan):
+- AI tools: Phase 10.
+- Lender MCP tools and webhooks: Phase 11.
+- s.6 statutory format and the s.9(2) formula: waiting on the product doc.

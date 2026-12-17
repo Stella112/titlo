@@ -359,6 +359,65 @@ export class TitloService {
     return { ...t, canonical: body, explorer: w.explorer };
   }
 
+  /** Public base URL used in share links. */
+  publicBase = "https://titlo.16-61-50-207.sslip.io";
+
+  /**
+   * Statement of account (testnet). Facts only, from receipts/refunds/tenders/returns.
+   * The statutory s.6 layout and the s.9(2) refund formula await the product doc (build-log: UNVERIFIED).
+   */
+  statement(id: string) {
+    const a = this.must(id);
+    const st = this.status(id);
+    return {
+      title: "Statement of account (testnet)",
+      generated_at: now(),
+      network: "testnet",
+      currency: "CKB (testnet), amounts in shannons (1 CKB = 100000000)",
+      agreement: {
+        id: a.id, asset_type: a.assetType, asset_description: a.assetDescription, created_at: a.createdAt,
+        cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, instalments: a.n, instalment_amount: a.unitPrice,
+        cost_of_credit: (BigInt(a.hpPrice) - BigInt(a.cashPrice)).toString(),
+        buyer_accepted_at: a.acceptance?.at ?? null, buyer_address: a.buyerAddress ?? null,
+        agreement_tx: a.onchain.agreementTx ?? null,
+      },
+      payments: a.receipts.map((r) => ({ j: r.j, units: r.units, amount: r.amount, paid_at: r.paidAt, payment_hash: r.paymentHash, receipt: r.link })),
+      refunds: a.refunds.map((r) => ({ kind: r.kind, amount: r.amount, reason: r.reason, status: r.status, at: r.at, payment_hash: r.paymentHash })),
+      returns: a.returns.map((r) => ({ id: r.id, reason: r.reason, refund_amount: r.refundAmount, status: r.status, at: r.requestedAt, tx: r.txHash ?? null })),
+      tenders: a.tenders.map((t) => ({ id: t.id, amount: t.amount, method: t.method, at: t.at, record_hash: t.recordHash, tx: t.txHash ?? null })),
+      totals: {
+        deposit: a.deposit, instalments_paid: st.instalments_paid, refunded: st.refunded, total_paid: st.total_paid,
+        remaining: st.remaining, units_paid: st.units_paid, units_total: st.units_total,
+      },
+      protection: {
+        threshold: st.threshold, protected: st.protected,
+        rule: a.threshold.num === 3 ? "Protected after three-fifths of the price is paid (vehicles)" : "Protected after half of the price is paid",
+        protected_tx: a.onchain.protectedTx ?? null,
+      },
+      notes: [
+        "Each payment's receipt is a SHA-256 hash-chain link; anyone can verify it against the agreement on CKB testnet (/verify).",
+        "Statutory statement format (Hire-Purchase Act s.6) and s.9(2) refund computation: pending product doc; not shown.",
+        "Testnet only. No real money.",
+      ],
+    };
+  }
+
+  /** Public, verifiable history: one /verify link per receipt (no secrets; receipts are the buyer's to share). */
+  share(id: string) {
+    const a = this.must(id);
+    const tx = a.onchain.agreementTx;
+    return {
+      agreement_id: a.id, agreement_tx: tx ?? null,
+      contract_url: `${this.publicBase}/a/${a.id}`,
+      receipts: a.receipts.map((r) => {
+        const an = a.onchain.anchors.find((x) => x.j === r.j);
+        const q = tx ? new URLSearchParams({ a: tx, j: String(r.j), x: r.link, ...(an ? { an: an.txHash, s: an.salt } : {}) }) : null;
+        return { j: r.j, amount: r.amount, paid_at: r.paidAt, verify_url: q ? `${this.publicBase}/verify?${q}` : null };
+      }),
+      note: tx ? "Each link verifies in the browser against CKB testnet." : "Agreement not yet recorded on CKB (buyer has not accepted); links unavailable.",
+    };
+  }
+
   receipts(id: string) {
     const a = this.must(id);
     return a.receipts.map((r) => ({ ...r, agreementTx: a.onchain.agreementTx ?? null, anchor: a.onchain.anchors.find((x) => x.j === r.j) ?? null }));

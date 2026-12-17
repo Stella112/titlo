@@ -1,0 +1,129 @@
+// Titlo MCP server (testnet). Tools call the Titlo REST API and forward the caller's bearer token,
+// so access levels (public / buyer / lender) are enforced by the API itself. CLAUDE.md §6.8.
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { testnetClient, verifyReceipt, VerifyError } from "@titlo/ckb";
+
+export const API_URL = process.env.TITLO_API_URL ?? "http://127.0.0.1:8840/api/v1";
+const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "0x + 64 hex chars");
+const TESTNET = "Titlo runs on CKB testnet + Fiber testnet only (no real money).";
+
+class ToolError extends Error { constructor(public code: string, message: string, public details?: unknown) { super(message); } }
+
+async function api(method: string, path: string, token?: string, body?: unknown) {
+  const r = await fetch(API_URL + path, {
+    method,
+    headers: { ...(body ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = (await r.json().catch(() => ({}))) as { error?: { code: string; message: string; details?: unknown } };
+  if (!r.ok) throw new ToolError(j.error?.code ?? `http_${r.status}`, j.error?.message ?? r.statusText, j.error?.details);
+  return j;
+}
+
+const ok = (data: unknown, summary?: string) => ({
+  content: [{ type: "text" as const, text: (summary ? summary + "\n\n" : "") + JSON.stringify(data, null, 2) }],
+  structuredContent: data as Record<string, unknown>,
+});
+const fail = (e: unknown) => {
+  const err = e instanceof ToolError ? { code: e.code, message: e.message, details: e.details }
+    : e instanceof VerifyError ? { code: e.code, message: e.message } : { code: "internal", message: (e as Error).message };
+  return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: err }) }] };
+};
+
+const ckbShannons = (s: string) => `${(Number(BigInt(s)) / 1e8).toLocaleString("en-US")} CKB (testnet)`;
+
+/** defaultToken: used by the stdio entry (no HTTP headers); HTTP requests pass their bearer token via authInfo. */
+export function buildServer(defaultToken?: string): McpServer {
+  const wrap = <A,>(fn: (a: A, token?: string) => Promise<ReturnType<typeof ok>>) =>
+    async (a: A, extra: { authInfo?: { token: string } }) => { try { return await fn(a, extra.authInfo?.token ?? defaultToken); } catch (e) { return fail(e); } };
+  const s = new McpServer({ name: "titlo", version: "0.1.0" }, {
+    instructions: `${TESTNET} Public tools need no token. Buyer tools need the buyer's bearer token (from the agreement share link) or a buyer API key; they never move money — titlo_request_invoice returns an invoice the buyer confirms in the Titlo app. Receipts are SHA-256 hash-chain links verifiable against the agreement recorded on CKB.`,
+  });
+
+  // ---------- public ----------
+  s.registerTool("titlo_verify_receipt", {
+    title: "Verify a receipt against CKB",
+    description: "Public. Verify an instalment receipt (payment preimage x_j) against the lender-signed agreement recorded on CKB testnet. Uses chain data only. Give agreement_tx, or agreement_id to look the tx up.",
+    inputSchema: {
+      agreement_tx: hex32.optional().describe("CKB testnet tx hash of the agreement record"),
+      agreement_id: hex32.optional().describe("Titlo agreement id (used to find agreement_tx)"),
+      receipt: hex32.describe("The receipt: payment preimage x_j"),
+      j: z.number().int().min(0).describe("Instalment link index of the receipt"),
+      anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(),
+      protected_tx: hex32.optional(),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, wrap(async (a: { agreement_tx?: string; agreement_id?: string; receipt: string; j: number; anchors?: { tx: string; salt: string }[]; protected_tx?: string }) => {
+    let tx = a.agreement_tx;
+    if (!tx && a.agreement_id) tx = ((await api("GET", `/agreements/${a.agreement_id}/onchain`)) as { agreement_tx: string | null }).agreement_tx ?? undefined;
+    if (!tx) throw new ToolError("invalid_input", "agreement_tx is required (or an agreement_id whose agreement is recorded on CKB)");
+    const r = await verifyReceipt(testnetClient(), { agreementTx: tx, link: a.receipt, j: a.j, anchors: a.anchors, protectedTx: a.protected_tx });
+    return ok(r, r.receipt_valid
+      ? `VALID: receipt proves ${r.units_proven}/${r.n} instalments; paid ${ckbShannons(r.total_paid_proven)} of ${ckbShannons(r.hp_price)}${r.protected_by_receipt ? "; Protected" : ""}.`
+      : `NOT VALID: ${r.reason}`);
+  }));
+
+  s.registerTool("titlo_get_agreement", {
+    title: "Get agreement", description: "Public. Agreement terms, x0, on-chain references and current status.",
+    inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { agreement_id: string }) => ok(await api("GET", `/agreements/${a.agreement_id}`))));
+
+  s.registerTool("titlo_get_status", {
+    title: "Get payment status", description: "Public. Units paid, total paid, remaining, Protected status, pending holds, on-chain refs.",
+    inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { agreement_id: string }) => {
+    const st = (await api("GET", `/agreements/${a.agreement_id}/status`)) as { units_paid: number; units_total: number; total_paid: string; hp_price: string; protected: boolean; threshold: string };
+    return ok(st, `${st.units_paid}/${st.units_total} instalments; paid ${ckbShannons(st.total_paid)} of ${ckbShannons(st.hp_price)}; Protected (${st.threshold}): ${st.protected ? "yes" : "no"}.`);
+  }));
+
+  s.registerTool("titlo_get_statement", {
+    title: "Get statement of account", description: "Public. Statement of account: terms, every payment with its receipt, refunds, returns, tenders, totals, protection status.",
+    inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { agreement_id: string }) => ok(await api("GET", `/agreements/${a.agreement_id}/statement`))));
+
+  // ---------- buyer ----------
+  s.registerTool("titlo_request_invoice", {
+    title: "Request an instalment invoice (buyer)",
+    description: "Buyer. Creates a Fiber invoice for N days. Does NOT pay: the buyer confirms and pays it in the Titlo app. Needs the buyer bearer token.",
+    inputSchema: { agreement_id: hex32, units: z.number().int().min(1).max(60).describe("Days to pay for") },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  }, wrap(async (a: { agreement_id: string; units: number }, token) => {
+    const inv = (await api("POST", `/agreements/${a.agreement_id}/invoices`, token, { units: a.units })) as { invoice: string; amount: string; units: number };
+    return ok({ ...inv, pay_in_app: `https://titlo.16-61-50-207.sslip.io/a/${a.agreement_id}/pay`, note: "Not paid. Confirm in the Titlo app." },
+      `Invoice for ${inv.units} day(s), ${ckbShannons(inv.amount)}. Not paid — confirm it in the Titlo app.`);
+  }));
+
+  s.registerTool("titlo_request_return", {
+    title: "Request a return (buyer)", description: "Buyer. Return the product: cancels pending holds; optional refund of N paid units by keysend (capped at amount paid). Recorded on CKB.",
+    inputSchema: { agreement_id: hex32, reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) },
+    annotations: { destructiveHint: false },
+  }, wrap(async (a: { agreement_id: string; reason: string; refund_units: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/returns`, token, { reason: a.reason, refund_units: a.refund_units }))));
+
+  s.registerTool("titlo_request_grace", {
+    title: "Request a grace day (buyer)", description: "Buyer. Get a lender-signed day pass (1–3 days, max 3 per agreement) that the asset controller accepts.",
+    inputSchema: { agreement_id: hex32, days: z.number().int().min(1).max(3).default(1), reason: z.string().min(1).max(120) },
+  }, wrap(async (a: { agreement_id: string; days: number; reason: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/grace`, token, { days: a.days, reason: a.reason }))));
+
+  s.registerTool("titlo_share_history", {
+    title: "Share payment history (buyer)", description: "Buyer. Public verify links for every receipt (anyone can check them against CKB).",
+    inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { agreement_id: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/share`, token))));
+
+  // ---------- resources ----------
+  const res = (name: string, suffix: string, path: (id: string) => string, description: string) =>
+    s.registerResource(name, new ResourceTemplate(`titlo://agreement/{id}${suffix}`, { list: undefined }), { description, mimeType: "application/json" },
+      async (uri, vars) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await api("GET", path(String(vars.id))), null, 2) }] }));
+  res("agreement", "", (id) => `/agreements/${id}`, "Agreement terms and status");
+  res("agreement-receipts", "/receipts", (id) => `/agreements/${id}/receipts`, "All receipts (hash-chain links) with anchors");
+  res("agreement-statement", "/statement", (id) => `/agreements/${id}/statement`, "Statement of account");
+
+  // ---------- prompts ----------
+  s.registerPrompt("explain-contract", { title: "Explain my contract", description: "Plain-language explanation of a Titlo agreement", argsSchema: { agreement_id: hex32, language: z.enum(["English", "Pidgin", "Yoruba", "Hausa"]).optional() } },
+    (a) => ({ messages: [{ role: "user", content: { type: "text", text: `Use titlo_get_agreement and titlo_get_statement for agreement ${a.agreement_id}. Explain in ${a.language ?? "English"}, in plain words: the cash price vs hire-purchase price and the cost of paying in instalments, how much is paid and left, when I become Protected, and what happens at the last payment. Say it is AI guidance, not legal advice, and that this is a testnet demo.` } }] }));
+  s.registerPrompt("prepare-dispute-pack", { title: "Prepare my dispute pack", description: "Gather verified evidence for a dispute", argsSchema: { agreement_id: hex32 } },
+    (a) => ({ messages: [{ role: "user", content: { type: "text", text: `For agreement ${a.agreement_id}: call titlo_get_statement, then titlo_verify_receipt on my latest receipt, then titlo_share_history. Summarise what is proven on CKB (payments, Protected status, tenders, returns) as a dispute pack outline. Mark it "AI guidance, not legal advice".` } }] }));
+  s.registerPrompt("settle-or-cancel-hold", { title: "Should I settle or cancel today's hold?", description: "Lender decision aid for a pending hold (advisory only)", argsSchema: { agreement_id: hex32 } },
+    (a) => ({ messages: [{ role: "user", content: { type: "text", text: `Use titlo_get_status for agreement ${a.agreement_id} and look at holds_pending. Was the asset usable that day? If the downtime was the lender's fault, the hold should be cancelled (automatic refund); otherwise settle. Advisory only — the decision and any money movement stay with the lender.` } }] }));
+  return s;
+}

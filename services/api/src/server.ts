@@ -98,6 +98,8 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
     reply.status(201);
     return svc.requestGrace(id, b.days, b.reason);
   });
+  app.get(`${P}/agreements/:id/statement`, { preHandler: auth("public") }, async (req) => svc.statement(parse(schemas.idParam, req.params).id));
+  app.post(`${P}/agreements/:id/share`, { preHandler: auth("buyer") }, async (req) => svc.share(parse(schemas.idParam, req.params).id));
   app.get(`${P}/hub`, { preHandler: auth("public") }, async () => svc.hubInfo());
 
   app.get(`${P}/agreements/:id`, { preHandler: auth("public") }, async (req) => {

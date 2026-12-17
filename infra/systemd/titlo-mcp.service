@@ -1,0 +1,17 @@
+[Unit]
+Description=Titlo MCP server (testnet, streamable HTTP)
+After=network-online.target titlo-api.service
+Wants=titlo-api.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/titlo/app/services/mcp
+Environment=NODE_ENV=production MCP_HOST=127.0.0.1 MCP_PORT=8850 TITLO_API_URL=http://127.0.0.1:8840/api/v1
+ExecStart=/opt/titlo/app/services/mcp/node_modules/.bin/tsx src/http.ts
+Restart=on-failure
+RestartSec=3
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

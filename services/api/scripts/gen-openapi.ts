@@ -1,0 +1,63 @@
+/** Generates docs/openapi.yaml (OpenAPI 3.1) from the same zod schemas the API validates with. JSON is valid YAML 1.2. */
+import { writeFileSync } from "node:fs";
+import { z } from "zod";
+import { schemas } from "../src/server.js";
+
+type Access = "public" | "buyer" | "lender";
+type Route = { m: "get" | "post"; p: string; a: Access; s: string; body?: keyof typeof schemas; d?: string; ok?: number };
+const routes: Route[] = [
+  { m: "post", p: "/agreements", a: "lender", s: "Create an agreement (hash chain seeded server-side; returns buyer_token once)", body: "createAgreement", ok: 201 },
+  { m: "get", p: "/agreements/{id}", a: "public", s: "Agreement terms, x0, status" },
+  { m: "get", p: "/agreements/{id}/status", a: "public", s: "Units paid, totals, Protected status, holds" },
+  { m: "get", p: "/agreements/{id}/statement", a: "public", s: "Statement of account (payments, refunds, returns, tenders, totals). s.6 layout pending product doc." },
+  { m: "get", p: "/agreements/{id}/receipts", a: "public", s: "Receipts (hash-chain links) with anchors and agreement tx" },
+  { m: "get", p: "/agreements/{id}/onchain", a: "public", s: "CKB testnet record tx hashes for the agreement" },
+  { m: "get", p: "/agreements/{id}/acceptance-message", a: "public", s: "Exact text the buyer signs with JoyID" },
+  { m: "post", p: "/agreements/{id}/accept", a: "buyer", s: "Submit buyer's JoyID signature; writes the agreement cell on CKB", body: "accept", ok: 201 },
+  { m: "post", p: "/agreements/{id}/node", a: "buyer", s: "Register the buyer's browser Fiber node pubkey", body: "node" },
+  { m: "post", p: "/agreements/{id}/node-funding", a: "buyer", s: "One-time testnet CKB starter funds for the browser node", body: "nodeFunding", ok: 201 },
+  { m: "post", p: "/agreements/{id}/invoices", a: "buyer", s: "Create a Fiber invoice for N units (normal or hold). Never pays.", body: "invoice", ok: 201 },
+  { m: "post", p: "/agreements/{id}/holds/{day}/settle", a: "lender", s: "Settle a hold invoice (reveal the link)" },
+  { m: "post", p: "/agreements/{id}/holds/{day}/cancel", a: "lender", s: "Cancel a hold invoice (buyer refunded automatically)" },
+  { m: "post", p: "/agreements/{id}/returns", a: "buyer", s: "Return the product: cancel holds, optional keysend refund; CKB record", body: "ret", ok: 201 },
+  { m: "post", p: "/agreements/{id}/tender", a: "buyer", s: "Record a refused payment as tender; CKB record", body: "tender", ok: 201 },
+  { m: "post", p: "/agreements/{id}/grace", a: "buyer", s: "Lender-signed day pass (1–3 days, max 3 per agreement)", body: "grace", ok: 201 },
+  { m: "post", p: "/agreements/{id}/share", a: "buyer", s: "Public /verify links for every receipt" },
+  { m: "post", p: "/agreements/{id}/anchor", a: "lender", s: "Write an anchor cell H(x_j‖salt) for the latest link", ok: 201 },
+  { m: "post", p: "/verify", a: "public", s: "Verify a receipt against the API's stored x0", body: "verify" },
+  { m: "post", p: "/verify/chain", a: "public", s: "Verify a receipt against the agreement recorded on CKB testnet", body: "verifyChain" },
+  { m: "get", p: "/hub", a: "public", s: "Hub WSS multiaddr and hop hints for browser nodes" },
+];
+
+const js = (k: keyof typeof schemas) => z.toJSONSchema(schemas[k], { io: "input", unrepresentable: "any", target: "draft-2020-12" });
+const errorEnv = { type: "object", required: ["error"], properties: { error: { type: "object", required: ["code", "message"], properties: {
+  code: { type: "string", examples: ["invalid_input", "not_found", "not_authorised", "invoice_exists", "hold_expired", "limit_exceeded"] },
+  message: { type: "string" }, details: {} } } } };
+const hex32 = { type: "string", pattern: "^0x[0-9a-fA-F]{64}$" };
+
+const paths: Record<string, Record<string, unknown>> = {};
+for (const r of routes) {
+  const params = [
+    ...(r.p.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: hex32, description: "Agreement id" }] : []),
+    ...(r.p.includes("{day}") ? [{ name: "day", in: "path", required: true, schema: { type: "integer", minimum: 1 } }] : []),
+  ];
+  (paths[r.p] ??= {})[r.m] = {
+    summary: r.s, tags: [r.a], "x-access": r.a,
+    ...(r.a === "public" ? { security: [] } : { security: [{ bearer: [] }] }),
+    ...(params.length ? { parameters: params } : {}),
+    ...(r.body ? { requestBody: { required: true, content: { "application/json": { schema: js(r.body) } } } } : {}),
+    responses: {
+      [String(r.ok ?? 200)]: { description: "OK", content: { "application/json": { schema: { type: "object" } } } },
+      "4XX": { description: "Error envelope", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+    },
+  };
+}
+const doc = {
+  openapi: "3.1.0",
+  info: { title: "Titlo REST API (testnet)", version: "0.1.0", description: "CKB testnet + Fiber testnet only. No real money. Amounts are shannons (1 CKB = 100000000) as decimal strings. Buyer routes accept the per-agreement buyer token or a buyer API key; lender routes need the lender key. Generated from the API's zod schemas by services/api/scripts/gen-openapi.ts." },
+  servers: [{ url: "https://titlo.16-61-50-207.sslip.io/api/v1" }],
+  components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } }, schemas: { Error: errorEnv } },
+  paths,
+};
+writeFileSync(new URL("../../../docs/openapi.yaml", import.meta.url), "# OpenAPI 3.1 (JSON is valid YAML 1.2). Generated — do not edit; run: pnpm --filter @titlo/api exec tsx scripts/gen-openapi.ts\n" + JSON.stringify(doc, null, 2) + "\n");
+console.log(`wrote docs/openapi.yaml: ${routes.length} operations`);
