@@ -707,3 +707,6 @@ Started 2026-12-17 ~22:38 UTC with Maris's go-ahead.
 - New: `docs/webhooks.md` (events, signature scheme, verification code in TS and Python).
 - Updated: `docs/mcp.md` (lender tools, keys and caps), `docs/api.md` (new routes and curl examples).
 - `docs/openapi.yaml` regenerated: 30 operations.
+
+### Regression: Phase 3 `e2e-live` after Phase 11 (2026-12-17 22:51–22:53 UTC): PASS
+All checks pass, including the return refund, which now goes through the shared keysend helper. The refund reached the buyer (`0xd00a3584…7da`, +100000000 shannons), and a refund larger than the amount paid was refused. The hold-cancel refund and the tender record also pass. Output: `E2E RESULT: PASS`.
