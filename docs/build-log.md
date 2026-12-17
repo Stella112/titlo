@@ -99,3 +99,42 @@ Enums and types:
 
 ### Gate result
 Every RPC method and field in the plan has a README line ref above. Corrections and UNVERIFIED items are recorded. **Phase 0 gate: PASS.**
+
+---
+
+## Phase 1: Fiber nodes and smoke test (MUST)
+
+**Host:** beam VPS `ubuntu@16.61.50.207` (AWS Lightsail, Ubuntu 24.04.4 LTS, x86_64, 2 vCPU, 3.7 GB RAM). Chosen by Maris on 2026-12-17.
+**Host constraints:** the box is shared with other live services. A Dockerised Caddy (`edge-caddy`) owns 80/443, and ufw is active. Titlo lives only under `/opt/titlo` and must not touch other services.
+
+### Plan
+- **Binary:** `fnn_v0.10.1-x86_64-linux-portable.tar.gz`, with its sha256 checked against the GitHub release asset digest `a60206ba…6bd7`. Installed to `/opt/titlo/bin`.
+- **Keys:** fnn does not generate a key (`ckb/config.rs` `read_secret_key`). A plaintext hex key (no `0x`) in `<dir>/ckb/key` is encrypted with `FIBER_SECRET_KEY_PASSWORD` on first start. Each node gets a key generated with `openssl rand -hex 32` on the VPS. The password goes in `/opt/titlo/secrets/fnn.env` (mode 600). Keys and the password are never printed.
+- **Configs:** each node is based on `config/testnet/config.yml` @ v0.10.1, changing only `fiber.listening_addr`, `rpc.listening_addr` (127.0.0.1) and `announce_listening_addr`.
+
+  | Node | Dir | P2P | RPC |
+  |---|---|---|---|
+  | hub | /opt/titlo/nodes/hub | 8228 | 127.0.0.1:8227 |
+  | lender | /opt/titlo/nodes/lender | 8238 | 127.0.0.1:8237 |
+  | buyer-test | /opt/titlo/nodes/buyer | 8248 | 127.0.0.1:8247 |
+
+- **Services:** systemd units `titlo-fnn-{hub,lender,buyer}.service`.
+- **Public exposure:** none in Phase 1. The nodes connect to each other over 127.0.0.1. Opening the hub P2P port and WSS is deferred to Phase 5 (see the open question about Caddy vs nginx).
+- **Funding:** CKB testnet faucet → each node's `default_funding_lock_script` address.
+- **Channels:** buyer-test → hub, hub → lender (CKB).
+- **Gate tests (scripted in `infra/smoke/`):** (a) chain invoice with `sha256` paid, and the preimage from `get_payment` hashes to the payment hash; (b) hold → `Received` → `cancel_invoice` → payer `Failed` and balance restored; (c) hold → `settle_invoice` → `Paid`; (d) keysend with `custom_records`, received by the lender; (e) chain-hash hold after a cancel.
+
+### Capacity check (2026-12-17 ~14:30 UTC, at Maris's request, before installing)
+- **Baseline:** load average 0.06; RAM 3832 MB total, 1799 MB used, **2032 MB available**; **no swap**; disk 60 GB free; 2 vCPU Xeon 8259CL. No memory pressure (PSI 0.00).
+- **Binary:** sha256 matched the release digest. `fnn --version` → `fnn Fiber v0.10.1 (d9b6bbd 2026-11-14)`, which is the same commit as the tag we verified in Phase 0.
+- **One-node probe:** a throwaway key in `/tmp`, RPC on 127.0.0.1:18227, connected to the testnet bootnodes for 90 s.
+  ```
+  t=10s RSS=54 MB CPU=43.3%
+  t=30s RSS=56 MB CPU=26.7%
+  t=60s RSS=57 MB CPU=17.5%
+  t=90s RSS=60 MB CPU=20.6%
+  node_info → version 0.10.1; graph_nodes returned 17 nodes; data dir 912K
+  ```
+  The probe was killed and its directory deleted.
+- **Runtime estimate:** 3 × fnn ≈ 180–250 MB, plus API, MCP and Next.js production servers ≈ 300–400 MB, for a total of about 0.6 GB out of the 2.0 GB available. **This fits.**
+- **Risk: builds.** `next build` can peak at 1–1.5 GB, and there is no swap, so the OOM killer could hit the other projects on this box. **Mitigation:** run builds on the workstation and ship the output to the VPS, or add a swapfile (a system change, needs Maris's OK). The Rust contract (Phase 8) is built and tested locally with `ckb-debugger`; rustc is not installed on the VPS.
