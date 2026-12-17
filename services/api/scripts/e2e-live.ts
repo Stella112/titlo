@@ -33,7 +33,8 @@ async function until<T>(label: string, fn: () => Promise<T | null | undefined | 
 }
 async function buyerBalance(hubPubkey: string) {
   const { channels } = await buyer.listChannels({ pubkey: hubPubkey });
-  const c = channels.find((x) => channelStateName(x.state) === "ChannelReady")!;
+  // CKB channel only (since Phase 9 the buyer-test node also has a tNGN channel to the hub).
+  const c = channels.find((x) => channelStateName(x.state) === "ChannelReady" && !(x as any).funding_udt_type_script)!;
   return { local: BigInt(c.local_balance), offered: BigInt(c.offered_tlc_balance) };
 }
 async function pay(invoice: string) {
@@ -43,7 +44,7 @@ async function pay(invoice: string) {
 const me = await buyer.nodeInfo();
 const l = me.default_funding_lock_script;
 const buyerLockHash = ccc.Script.from({ codeHash: l.code_hash, hashType: l.hash_type as ccc.HashTypeLike, args: l.args }).hash();
-const hubPubkey = (await buyer.listChannels({})).channels.find((c) => channelStateName(c.state) === "ChannelReady")!.pubkey;
+const hubPubkey = (await buyer.listChannels({})).channels.find((c) => channelStateName(c.state) === "ChannelReady" && !(c as any).funding_udt_type_script)!.pubkey;
 
 // 0. unauthorised + validation errors use the envelope
 {

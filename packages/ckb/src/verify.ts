@@ -27,6 +27,8 @@ export interface VerifyResult {
   agreement_id: string; asset_type: string; lender_pubkey: string; lender_sig_valid: boolean;
   buyer_lock_hash: string; buyer_accepted: boolean;
   x0: string; n: number; unit_price: string; deposit: string; hp_price: string; threshold: string;
+  /** "CKB" (shannons) or "tNGN" (base units, 2 decimals), from the signed agreement record. */
+  currency: "CKB" | "tNGN";
   j: number; receipt_valid: boolean; reason: string | null;
   units_proven: number; total_paid_proven: string; remaining: string;
   protected_by_receipt: boolean; completed: boolean;
@@ -90,7 +92,7 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
     source: "ckb-testnet", agreement_tx: i.agreementTx, agreement_block: ag.blockNumber, agreement_status: ag.status, explorer: EXPLORER + i.agreementTx,
     agreement_id: rec.agreement_id, asset_type: rec.asset_type, lender_pubkey: lender, lender_sig_valid: ag.sigValid,
     buyer_lock_hash: rec.buyer_lock_hash, buyer_accepted: !!rec.buyer_acceptance,
-    x0: rec.x0, n: rec.n, unit_price: rec.unit_price, deposit: rec.deposit, hp_price: rec.hp_price, threshold: rec.threshold,
+    x0: rec.x0, n: rec.n, unit_price: rec.unit_price, deposit: rec.deposit, hp_price: rec.hp_price, threshold: rec.threshold, currency: rec.currency === "tNGN" ? "tNGN" : "CKB",
     j: i.j, receipt_valid: receiptValid, reason: receiptValid ? null : reason,
     units_proven: units, total_paid_proven: paid.toString(), remaining: (hp > paid ? hp - paid : 0n).toString(),
     protected_by_receipt: receiptValid && paid * den >= hp * num, completed: receiptValid && i.j === rec.n,

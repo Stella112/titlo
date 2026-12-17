@@ -24,12 +24,17 @@ export interface AgreementBody {
   buyer_lock_hash: string;
   asset_type: string;
   threshold: string; // "1/2" | "3/5"
+  /** Present only for token-priced agreements (absent = CKB shannons). Amounts are then UDT base units. */
+  currency?: "tNGN";
+  udt_type_script?: { code_hash: string; hash_type: string; args: string };
   /** Buyer's acceptance, signed by the buyer's CKB wallet (JoyID passkey) over acceptanceMessage(). */
   buyer_acceptance?: { address: string; message: string; signature: string; identity: string; sign_type: string };
 }
 
 /** Exact text the buyer signs to accept an agreement (shown in the wallet). */
-export function acceptanceMessage(t: { agreement_id: string; x0: string; n: number; unit_price: string; hp_price: string; deposit: string }): string {
+export function acceptanceMessage(t: { agreement_id: string; x0: string; n: number; unit_price: string; hp_price: string; deposit: string; currency?: "tNGN" }): string {
+  if (t.currency === "tNGN")
+    return `Titlo (CKB testnet) - I accept hire-purchase agreement ${t.agreement_id}: ${t.n} instalments of ${t.unit_price} tNGN base units (tNGN testnet token, 100 units = 1 tNGN), deposit ${t.deposit}, total ${t.hp_price}. Receipt chain root ${t.x0}.`;
   return `Titlo (CKB testnet) - I accept hire-purchase agreement ${t.agreement_id}: ${t.n} instalments of ${t.unit_price} shannons, deposit ${t.deposit}, total ${t.hp_price}. Receipt chain root ${t.x0}.`;
 }
 export interface AnchorBody { agreement_id: string; j: number; commitment: string /* SHA256(x_j ‖ salt) */ }

@@ -17,6 +17,9 @@ svc.hub = { pubkey: cfg.hubPubkey, peerId: cfg.hubPeerId, wssAddr: cfg.hubWssAdd
 // Phase 8: titlo-lock code cell (written by packages/ckb/scripts/phase8-gate.ts); title custody is off without it.
 const lockFile = process.env.TITLO_LOCK_DEPLOYMENT ?? "/opt/titlo/data/titlo-lock-deployment.json";
 if (existsSync(lockFile)) svc.titleLock = JSON.parse(readFileSync(lockFile, "utf8"));
+// tNGN (testnet xUDT), issued in Phase 9 by packages/ckb/scripts/issue-tngn.ts.
+const tngnFile = process.env.TNGN_FILE ?? "/opt/titlo/data/tngn.json";
+if (existsSync(tngnFile)) svc.tngn = JSON.parse(readFileSync(tngnFile, "utf8")).script;
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.

@@ -62,3 +62,19 @@ curl -X DELETE $B/webhooks/<id> -H "authorization: Bearer $LENDER"
 Webhook signature guide: `docs/webhooks.md`.
 
 Not yet built: `/schemes/{id}/summary` (Phase 12).
+
+## Agreements priced in tNGN (testnet)
+
+`POST /agreements` takes an optional `"currency": "tNGN"`. Without it, the agreement is priced in CKB.
+
+- **Amounts:** all amounts (`unit_price`, `cash_price`, `hp_price`, `deposit`, rebates) are tNGN base units, where 100 = 1 tNGN. tNGN is a testnet xUDT with no real value, labelled "tNGN (testnet)".
+- **Fiber payments:** invoices, holds, return refunds and rebates carry the tNGN `udt_type_script`, so they move over the tNGN channels via the hub.
+- **On CKB:** the agreement record gains `currency` and `udt_type_script`. The title's deposit cell holds the tNGN deposit as an xUDT amount under titlo-lock, and the release moves it to the buyer unchanged.
+- **Responses:** `GET /agreements/{id}/status` returns `currency`, `label`, `unit` and `decimals`. `GET /agreements/{id}/onchain` returns `title.deposit_tngn_units`.
+- **Caps:** lender caps (`LENDER_CAP_*`) are counted in the agreement's base units.
+
+```bash
+curl -s -X POST $API/agreements -H "authorization: Bearer $LENDER" -H 'content-type: application/json' -d '{
+  "asset_type":"bike","asset_description":"E-bike (testnet)","n":4,"currency":"tNGN",
+  "unit_price":"50000","cash_price":"250000","hp_price":"300000","deposit":"100000"}'
+```

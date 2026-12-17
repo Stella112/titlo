@@ -152,6 +152,14 @@
                   "buyer_lock_hash": {
                     "type": "string",
                     "pattern": "^0x[0-9a-fA-F]{64}$"
+                  },
+                  "currency": {
+                    "default": "CKB",
+                    "type": "string",
+                    "enum": [
+                      "CKB",
+                      "tNGN"
+                    ]
                   }
                 },
                 "required": [

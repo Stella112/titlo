@@ -1,7 +1,7 @@
 "use client";
 import { use, useEffect, useRef, useState } from "react";
 import { TitleCard } from "@/components/TitleCard";
-import { api, buyerToken, ckb, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
+import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
 import { hex, isReady, startBrowserNode, type FiberNode } from "@/lib/fiber";
 import { applyDayPass, bikeMode, initBike, loadBike, submitLink, type BikeState } from "@/lib/bike";
@@ -147,7 +147,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         catch (e) { if ((e as { code?: string }).code !== "invoice_exists") throw e; log(`${u} day(s) not payable (burnt hash) → trying ${u + 1}`); }
       }
       if (!inv) throw new Error("no payable invoice found");
-      setBusy(`Paying ${inv.units} day(s), ${ckb(inv.amount)} over Fiber… keep this screen open`);
+      setBusy(`Paying ${inv.units} day(s), ${money(inv.amount, a?.currency)} over Fiber… keep this screen open`);
       const h = await api<{ hop_hints: unknown[] }>("GET", "/hub");
       const s = await n.invokeCommand("send_payment", [{ invoice: inv.invoice, max_fee_amount: hex(MAX_FEE), ...(h.hop_hints?.length ? { hop_hints: h.hop_hints } : {}) }]);
       let p = s;
@@ -199,7 +199,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       <h1>{a.assetDescription}</h1>
       <div className="card">
         <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${(a.threshold.num / a.threshold.den) * 100}%` }} /></div>
-        <p className="muted">{ckb(st.total_paid)} of {ckb(a.hpPrice)} · {st.units_paid}/{a.n} days paid {st.protected && <span className="badge ok">Protected</span>}</p>
+        <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} · {st.units_paid}/{a.n} days paid {st.protected && <span className="badge ok">Protected</span>}</p>
       </div>
 
       <div className="card">
@@ -235,10 +235,11 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Pay</h2>
           <p className="muted">Channel balance {ckb(BigInt(channel.local_balance))} · next payment covers at least {st.min_units_next_invoice ?? 1} day(s)</p>
+          {a.currency === "tNGN" && <p className="muted"><span className="badge">Testnet</span> This agreement is priced in tNGN (testnet). Your browser node's channel holds testnet CKB, so tNGN instalments are not payable from this screen in this build; they are paid from the Titlo test buyer node.</p>}
           <div className="grid3">
-            <button disabled={!!busy || st.completed} onClick={() => pay(1)}>Today<br /><small>{ckb(BigInt(a.unitPrice))}</small></button>
-            <button disabled={!!busy || st.completed} onClick={() => pay(3)}>3 days<br /><small>{ckb(3n * BigInt(a.unitPrice))}</small></button>
-            <button disabled={!!busy || st.completed} onClick={() => pay(7)}>1 week<br /><small>{ckb(7n * BigInt(a.unitPrice))}</small></button>
+            <button disabled={!!busy || st.completed || a.currency === "tNGN"} onClick={() => pay(1)}>Today<br /><small>{money(BigInt(a.unitPrice), a.currency)}</small></button>
+            <button disabled={!!busy || st.completed || a.currency === "tNGN"} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
+            <button disabled={!!busy || st.completed || a.currency === "tNGN"} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
           </div>
           {busy && <p className="muted">{busy}</p>}
         </div>
@@ -253,7 +254,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           {paid.map((r) => (
             <div className="card" key={r.paymentHash}>
               <div className="row"><span>Days</span><span>{r.units} · link j={r.j}</span></div>
-              <div className="row"><span>Amount</span><span>{ckb(r.amount)}</span></div>
+              <div className="row"><span>Amount</span><span>{money(r.amount, a.currency)}</span></div>
               <div className="row"><span>When</span><span>{new Date(r.at).toLocaleString()}</span></div>
               <p className="muted">Receipt (payment preimage, yours to keep):</p>
               <p className="mono">{r.link}</p>

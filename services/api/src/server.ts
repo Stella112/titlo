@@ -21,6 +21,8 @@ export const schemas = {
     deposit: amount,
     buyer_pubkey: pubkey.optional(),
     buyer_lock_hash: hex32.optional(),
+    /** Pricing unit. CKB = shannons (default). tNGN = tNGN (testnet xUDT) base units, 100 = 1 tNGN. */
+    currency: z.enum(["CKB", "tNGN"]).default("CKB"),
   }),
   accept: z.object({ address: z.string().min(10).max(200), signature: z.string().min(2).max(4000), identity: z.string().min(2).max(2000), sign_type: z.string().min(1).max(40) }),
   node: z.object({ node_pubkey: pubkey }),
@@ -79,7 +81,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     const b = parse(schemas.createAgreement, req.body);
     const a = await svc.createAgreement({
       assetType: b.asset_type, assetDescription: b.asset_description, n: b.n, unitPrice: b.unit_price,
-      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash,
+      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash, currency: b.currency,
     });
     reply.status(201);
     // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.

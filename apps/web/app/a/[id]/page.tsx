@@ -1,7 +1,7 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { TitleCard } from "@/components/TitleCard";
-import { api, buyerToken, ckb, EXPLORER_TX, type Agreement } from "@/lib/api";
+import { api, buyerToken, ckb, money, EXPLORER_TX, type Agreement } from "@/lib/api";
 import { prefetchFiber } from "@/lib/fiber";
 
 export default function ContractPage({ params }: { params: Promise<{ id: string }> }) {
@@ -50,24 +50,24 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
       <p className="muted">Hire-purchase agreement · {a.assetType}</p>
 
       <div className="card">
-        <div className="row"><span>Cash price</span><span>{ckb(a.cashPrice)}</span></div>
-        <div className="row"><span>Hire-purchase price</span><span>{ckb(a.hpPrice)}</span></div>
-        <div className="row"><span>Cost of paying in instalments</span><span>{ckb(extra)}</span></div>
-        <div className="row"><span>Deposit</span><span>{ckb(a.deposit)}</span></div>
-        <div className="row"><span>Instalments</span><span>{a.n} × {ckb(a.unitPrice)} (1 per day)</span></div>
+        <div className="row"><span>Cash price</span><span>{money(a.cashPrice, a.currency)}</span></div>
+        <div className="row"><span>Hire-purchase price</span><span>{money(a.hpPrice, a.currency)}</span></div>
+        <div className="row"><span>Cost of paying in instalments</span><span>{money(extra, a.currency)}</span></div>
+        <div className="row"><span>Deposit</span><span>{money(a.deposit, a.currency)}</span></div>
+        <div className="row"><span>Instalments</span><span>{a.n} × {money(a.unitPrice, a.currency)} (1 per day)</span></div>
         <div className="row"><span>Protected after</span><span>{a.threshold.num}/{a.threshold.den} of the price paid</span></div>
       </div>
 
       <TitleCard id={id} />
       <div className="card">
         <h2 style={{ marginTop: 0 }}>In plain words</h2>
-        <p>You pay {ckb(a.unitPrice)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, you are <b>Protected</b> (Hire-Purchase Act s.9): the item cannot be taken back without a court order. When the last instalment is paid, the title passes to you.</p>
+        <p>You pay {money(a.unitPrice, a.currency)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, you are <b>Protected</b> (Hire-Purchase Act s.9): the item cannot be taken back without a court order. When the last instalment is paid, the title passes to you.</p>
         <p className="muted">Terms summary generated from the agreement data. Not legal advice.</p>
       </div>
 
       <div className="card">
         <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${thr}%` }} /></div>
-        <p className="muted">{ckb(st.total_paid)} of {ckb(a.hpPrice)} paid · {st.units_paid}/{a.n} days {st.protected && <span className="badge ok">Protected</span>}</p>
+        <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} paid · {st.units_paid}/{a.n} days {st.protected && <span className="badge ok">Protected</span>}</p>
       </div>
 
       {a.acceptance ? (

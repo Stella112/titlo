@@ -119,6 +119,7 @@ export function buildServer(defaultToken?: string): McpServer {
       asset_type: z.enum(["bike", "car", "solar", "phone"]), asset_description: z.string().min(1).max(200),
       n: z.number().int().min(1).max(2000).describe("Number of daily instalments"),
       unit_price: shannons, cash_price: shannons, hp_price: shannons, deposit: shannons,
+      currency: z.enum(["CKB", "tNGN"]).default("CKB").describe("Pricing unit: CKB (amounts in shannons) or tNGN (testnet token; amounts in base units, 100 = 1 tNGN)"),
     },
     annotations: { destructiveHint: false, idempotentHint: false },
   }, wrap(async (a: Record<string, unknown>, token) => {

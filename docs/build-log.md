@@ -744,5 +744,30 @@ Started 2026-12-17 ~22:57 UTC with Maris's go-ahead.
   - The buyer's tNGN channel balance went from 100,000.00 to 99,499.50 tNGN.
 - Output: `PHASE 9 GATE: PASS`.
 
-### Not done
-Titlo agreements priced in tNGN (API invoices and refunds with `udt_type_script`), and tNGN in the browser node (fiber-js whitelist plus tNGN funding). The gate is a node-to-node payment.
+### 9b: tNGN-priced agreements in the API (Maris: "Add tNGN to API"), 2026-12-17 23:10–23:24 UTC
+**Changes**
+- **API:** `POST /agreements` takes `currency: "CKB" | "tNGN"`, and so does MCP `titlo_create_agreement`. For tNGN agreements:
+  - every `new_invoice` (chain and hold) and every keysend (return refund, rebate) carries `udt_type_script` = tNGN, with a 5 tNGN routing-fee cap;
+  - the acceptance message and the agreement record name tNGN (`currency`, `udt_type_script`), and the verifier returns `currency`;
+  - status, statement and export are labelled "tNGN (testnet)".
+- **Title deposit:** an xUDT cell (tNGN amount, 240 CKB capacity) under titlo-lock. The lender is the tNGN issuer, so the mint works in xUDT owner mode. `buildRelease` keeps the deposit's type and data and adds the xUDT cell dep; titlo-lock is unchanged, because path (a) only checks locks and the fee.
+- **Web:** the `money()`/`tngn()` formatters show agreement amounts in the agreement's currency.
+  - **UNVERIFIED / not built:** paying a tNGN agreement from the browser node. Its channel holds CKB, so the pay page shows a Testnet notice and disables the buttons for tNGN agreements.
+
+**e2e `services/api/scripts/e2e-tngn.ts` on beam: PASS (23:16:20–23:17:57 UTC)**
+- **Agreement** `0xace80c99…aac5`: 4 × 500 tNGN, deposit 1,000 tNGN.
+  - The acceptance text names tNGN.
+  - Agreement tx [`0x52473ff5…00c6`](https://testnet.explorer.nervos.org/transaction/0x52473ff5f447c495f1256c73fe6d099b16a37451c1a2a24ddc8f8f065c7e00c6).
+- **Title mint** [`0x2f9565d5…7c08`](https://testnet.explorer.nervos.org/transaction/0x2f9565d599664526f89871d7051de1a43c23aea81cd6856ca9a6a3448e6b7c08): the deposit output is a tNGN xUDT cell (1,000.00 tNGN in a 240 CKB cell) under titlo-lock.
+- **Instalments:** 2 paid in tNGN via the hub. Payment `0x48954af5…f97c`; the buyer's tNGN channel went from 99,499.50 to 98,498.50. Status shows `currency` tNGN, total paid 2,000.00 tNGN including the deposit, and the receipt verifies at j=2.
+- **Hold cancel:** the buyer's tNGN payment shows Failed and the balance is restored (98,498.50 → 98,498.50).
+- **Rebate:** the lender's 10 tNGN rebate arrived by tNGN keysend (+10.00 tNGN).
+- **Final instalment:** the last 2 links were paid in tNGN, and the title was released in [`0x345ec0fd…4f77`](https://testnet.explorer.nervos.org/transaction/0x345ec0fd9c38f57c0836dfb6135765590de738fbbe6b978ef4d3dc9031774f77).
+  - The Spore is now owned by the buyer's lock.
+  - The tNGN deposit output (type kept, 1,000.00 tNGN) is at the buyer's lock, and the indexer balance shows 1,000.00 tNGN.
+  - Status: completed.
+
+**Regression: Phase 3 `e2e-live.ts` after 9b: PASS (23:22–23:23:53 UTC)**
+- The first run failed at "buyer balance up". The test helper picked the first ChannelReady channel to the hub, which is now the tNGN channel, so it never saw the CKB refund. This is a test bug, not an API bug.
+- The helper now picks the CKB channel (no `funding_udt_type_script`). On rerun all checks pass, including the CKB keysend return refund and the tender.
+- `docs/openapi.yaml` regenerated (30 operations).

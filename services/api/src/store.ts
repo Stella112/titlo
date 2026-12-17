@@ -31,6 +31,8 @@ export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: 
 export interface TitleRec {
   sporeId: string; mintTx: string; depositOutPoint: { txHash: string; index: number }; depositShannons: string;
   lockArgs: string; releaseTx?: string; releasedAt?: string;
+  /** Token deposit held in the deposit cell (tNGN base units), for tNGN agreements. */
+  depositUdt?: string;
 }
 export interface OnchainRec { agreementTx?: string; protectedTx?: string; anchors: AnchorRec[]; errors: string[]; title?: TitleRec; titleAttempts?: number; releaseAttempts?: number }
 
@@ -63,6 +65,8 @@ export interface AgreementRec {
   tenders: TenderRec[];
   grace?: { passId: string; days: number; reason: string; at: string }[];
   onchain: OnchainRec;
+  /** Absent = CKB (shannons). "tNGN" = tNGN (testnet xUDT) base units, 2 decimals. */
+  currency?: "tNGN";
 }
 
 interface Data { version: 1; agreements: Record<string, AgreementRec> }

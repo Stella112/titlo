@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ckb, EXPLORER_TX } from "@/lib/api";
+import { ckb, money, EXPLORER_TX } from "@/lib/api";
 
 type Result = Awaited<ReturnType<typeof import("@titlo/ckb").verifyReceipt>>;
 
@@ -84,9 +84,9 @@ export default function VerifyPage() {
           <div className="row"><span>Buyer acceptance</span><span>{res.buyer_accepted ? "signed by buyer" : "not recorded"}</span></div>
           <div className="row"><span>Asset</span><span>{res.asset_type}</span></div>
           <div className="row"><span>Instalments proven</span><span>{res.units_proven} of {res.n}</span></div>
-          <div className="row"><span>Paid (deposit + proven)</span><span>{ckb(res.total_paid_proven)}</span></div>
-          <div className="row"><span>Hire-purchase price</span><span>{ckb(res.hp_price)}</span></div>
-          <div className="row"><span>Remaining</span><span>{ckb(res.remaining)}</span></div>
+          <div className="row"><span>Paid (deposit + proven)</span><span>{money(res.total_paid_proven, res.currency)}</span></div>
+          <div className="row"><span>Hire-purchase price</span><span>{money(res.hp_price, res.currency)}</span></div>
+          <div className="row"><span>Remaining</span><span>{money(res.remaining, res.currency)}</span></div>
           <div className="row"><span>Protected threshold ({res.threshold})</span><span>{res.protected_by_receipt ? <span className="badge ok">Protected</span> : "not reached"}</span></div>
           {res.anchors.map((an) => (
             <div className="row" key={an.tx}><span>Anchor j={an.j ?? "?"}</span><span>{an.commitment_matches ? "matches" : "does not match"} · <a className="mono" href={EXPLORER_TX + an.tx} target="_blank" rel="noreferrer">{an.tx.slice(0, 10)}…</a></span></div>

@@ -34,9 +34,17 @@ export async function deployLock(signer: ccc.Signer, binary: Uint8Array): Promis
 }
 
 /** One tx: deposit cell + title Spore, both locked by titlo-lock. Signer (lender) pays. */
-export async function mintTitle(signer: ccc.Signer, p: { lock: ccc.Script; depositShannons: bigint; content: Record<string, unknown> }) {
-  const base = ccc.Transaction.from({ outputs: [{ lock: p.lock, capacity: p.depositShannons }], outputsData: ["0x"] });
-  const occupied = BigInt(base.outputs[0]!.occupiedSize) * 100_000_000n;
+export async function mintTitle(signer: ccc.Signer, p: {
+  lock: ccc.Script; depositShannons: bigint; content: Record<string, unknown>;
+  /** Token deposit (e.g. tNGN): the deposit cell carries this xUDT amount. The signer must be the xUDT issuer (owner mode). */
+  depositUdt?: { type: ccc.ScriptLike; amount: bigint };
+}) {
+  const base = ccc.Transaction.from({
+    outputs: [{ lock: p.lock, capacity: p.depositShannons, ...(p.depositUdt ? { type: p.depositUdt.type } : {}) }],
+    outputsData: [p.depositUdt ? ccc.hexFrom(ccc.numLeToBytes(p.depositUdt.amount, 16)) : "0x"],
+  });
+  if (p.depositUdt) await base.addCellDepsOfKnownScripts(signer.client, ccc.KnownScript.XUdt);
+  const occupied = BigInt(base.outputs[0]!.occupiedSize + ccc.bytesFrom(base.outputsData[0]!).length) * 100_000_000n;
   if (p.depositShannons < occupied) throw new Error(`deposit cell needs >= ${occupied} shannons (occupied size)`);
   const { tx, id } = await createSpore({
     signer, to: p.lock, tx: base,
@@ -67,11 +75,13 @@ export async function buildRelease(client: ccc.Client, p: {
     inputs: [{ previousOutput: s.cell.outPoint }, { previousOutput: dep.outPoint }],
     outputs: [
       { lock: to, type: s.cell.cellOutput.type, capacity: s.cell.cellOutput.capacity },
-      { lock: to, capacity: dep.cellOutput.capacity - fee },
+      // A token deposit (xUDT) keeps its type and amount; only the lock changes.
+      { lock: to, capacity: dep.cellOutput.capacity - fee, ...(dep.cellOutput.type ? { type: dep.cellOutput.type } : {}) },
     ],
-    outputsData: [s.cell.outputData, "0x"],
+    outputsData: [s.cell.outputData, dep.outputData],
   });
   await tx.addCellDepInfos(client, getSporeScriptInfo(client).cellDeps);
+  if (dep.cellOutput.type) await tx.addCellDepsOfKnownScripts(client, ccc.KnownScript.XUdt);
   tx.setWitnessArgsAt(0, ccc.WitnessArgs.from({ lock: ccc.hexFrom(ccc.bytesConcat([0], ccc.bytesFrom(p.link))) }));
   tx.setWitnessAt(1, "0x");
   if (s.scriptInfo.cobuild) injectCobuild(tx, [assembleTransferSporeAction(s.cell.cellOutput, tx.outputs[0]!)]);

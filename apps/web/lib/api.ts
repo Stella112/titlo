@@ -27,6 +27,17 @@ export function ckb(shannons: string | bigint | number): string {
   return `${whole.toLocaleString("en-US")}${f} CKB`;
 }
 
+/** tNGN base units (100 = 1 tNGN) -> "1,234.50 tNGN (testnet)" */
+export function tngn(units: string | bigint | number): string {
+  const v = BigInt(units);
+  return `${(v / 100n).toLocaleString("en-US")}.${(v % 100n).toString().padStart(2, "0")} tNGN (testnet)`;
+}
+
+/** Agreement amount in its own currency (CKB shannons unless the agreement is priced in tNGN). */
+export function money(v: string | bigint | number, currency?: string | null): string {
+  return currency === "tNGN" ? tngn(v) : ckb(v);
+}
+
 /** Per-agreement buyer token: arrives in the share link fragment (#k=...), kept in localStorage. */
 export function buyerToken(id: string): string | null {
   if (typeof window === "undefined") return null;
@@ -44,6 +55,8 @@ export interface Agreement {
   deposit: string; threshold: { num: number; den: number }; x0: string; lenderPubkey: string; lenderCkbPubkey: string;
   buyerPubkey: string; buyerAddress?: string; acceptance?: { address: string; at: string }; chain: { n: number; last: number };
   onchain: { agreementTx?: string; protectedTx?: string };
+  /** Absent = CKB. "tNGN" = priced in tNGN (testnet) base units. */
+  currency?: "tNGN";
   status: Status;
 }
 export interface Status {

@@ -13,6 +13,8 @@ import type { EventType, Webhooks } from "./webhooks.js";
 const now = () => new Date().toISOString();
 /** Title custody (Phase 8): deposit cell holds max(deposit, this) so it covers its own occupied capacity (153 CKB). */
 const MIN_DEPOSIT_CELL = 160n * 100_000_000n;
+/** Deposit cell for a token deposit: titlo-lock + xUDT type + 16-byte amount = 234 bytes occupied. */
+const TOKEN_DEPOSIT_CELL = 240n * 100_000_000n;
 /** Lender reclaim path (c) opens ~30 days (259,200 blocks) after the cells were created. */
 const TITLE_TIMEOUT = relativeBlocks(259_200n);
 const hexUtf8 = (s: string) => ("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex;
@@ -32,6 +34,7 @@ export interface CreateAgreementInput {
   deposit: bigint;
   buyerPubkey?: string;
   buyerLockHash?: Hex32;
+  currency?: "CKB" | "tNGN";
 }
 
 const ZERO32 = ("0x" + "00".repeat(32)) as Hex32;
@@ -70,6 +73,20 @@ export class TitloService {
     try { this.webhooks?.emit(type, { agreement_id: a.id, ...data }); } catch (e) { console.error(`webhook ${type}: ${(e as Error).message}`); }
   }
 
+  /** tNGN (testnet xUDT) type script from /opt/titlo/data/tngn.json; tNGN agreements are refused when unset. */
+  tngn?: { code_hash: Hex32; hash_type: "type"; args: Hex };
+  /** UDT type script for a token-priced agreement, undefined for CKB. */
+  private udtOf(a: AgreementRec) {
+    if (a.currency !== "tNGN") return undefined;
+    if (!this.tngn) throw new ApiError("invalid_input", "tNGN is not configured on this server");
+    return this.tngn;
+  }
+  currencyOf(a: AgreementRec) {
+    return a.currency === "tNGN"
+      ? { currency: "tNGN", label: "tNGN (testnet)", unit: "tNGN base units (100 = 1 tNGN)", decimals: 2 }
+      : { currency: "CKB", label: "CKB (testnet)", unit: "shannons (100000000 = 1 CKB)", decimals: 8 };
+  }
+
   /** titlo-lock code cell (Phase 8); title custody is off when unset. */
   titleLock?: LockDeployment;
 
@@ -103,12 +120,16 @@ export class TitloService {
     a.onchain.titleAttempts = (a.onchain.titleAttempts ?? 0) + 1;
     await this.store.save();
     const lock = await this.titleLockScript(a);
-    const deposit = BigInt(a.deposit) > MIN_DEPOSIT_CELL ? BigInt(a.deposit) : MIN_DEPOSIT_CELL;
+    // CKB agreement: the deposit cell holds max(deposit, 160 CKB). tNGN agreement: it holds the tNGN deposit as an
+    // xUDT amount (minted by the lender = issuer, owner mode) in a 240 CKB cell.
+    const udt = this.udtOf(a);
+    const deposit = udt ? TOKEN_DEPOSIT_CELL : BigInt(a.deposit) > MIN_DEPOSIT_CELL ? BigInt(a.deposit) : MIN_DEPOSIT_CELL;
     try {
       const m = await this.chainTask("mint title", () => mintTitle(this.ckb, { lock, depositShannons: deposit, content: {
         titlo: "title", v: 1, network: "testnet", agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, n: a.n, agreement_tx: a.onchain.agreementTx,
-      } }));
-      a.onchain.title = { sporeId: m.sporeId, mintTx: m.txHash, depositOutPoint: { txHash: m.depositOutPoint.txHash, index: 0 }, depositShannons: deposit.toString(), lockArgs: lock.args };
+        ...(udt ? { currency: "tNGN" } : {}),
+      }, ...(udt ? { depositUdt: { type: { codeHash: udt.code_hash, hashType: udt.hash_type, args: udt.args }, amount: BigInt(a.deposit) } } : {}) }));
+      a.onchain.title = { sporeId: m.sporeId, mintTx: m.txHash, depositOutPoint: { txHash: m.depositOutPoint.txHash, index: 0 }, depositShannons: deposit.toString(), lockArgs: lock.args, ...(udt ? { depositUdt: a.deposit } : {}) };
     } catch (e) { a.onchain.errors.push(`${now()} mint title: ${(e as Error).message.slice(0, 200)}`); }
     await this.store.save();
   }
@@ -162,13 +183,14 @@ export class TitloService {
       agreement_id: a.id, network: "testnet", lender_pubkey: a.lenderCkbPubkey, lender_node_pubkey: a.lenderPubkey, x0: a.x0, n: a.n,
       unit_price: a.unitPrice, cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, buyer_lock_hash: a.buyerLockHash,
       asset_type: a.assetType, threshold: `${a.threshold.num}/${a.threshold.den}`,
+      ...(a.currency === "tNGN" ? { currency: "tNGN" as const, udt_type_script: this.udtOf(a) } : {}),
       ...(a.acceptance ? { buyer_acceptance: { address: a.acceptance.address, message: a.acceptance.message, signature: a.acceptance.signature, identity: a.acceptance.identity, sign_type: a.acceptance.signType } } : {}),
     };
   }
 
   acceptanceText(id: string) {
     const a = this.must(id);
-    return acceptanceMessage({ agreement_id: a.id, x0: a.x0, n: a.n, unit_price: a.unitPrice, hp_price: a.hpPrice, deposit: a.deposit });
+    return acceptanceMessage({ agreement_id: a.id, x0: a.x0, n: a.n, unit_price: a.unitPrice, hp_price: a.hpPrice, deposit: a.deposit, ...(a.currency === "tNGN" ? { currency: "tNGN" as const } : {}) });
   }
 
   /**
@@ -238,6 +260,7 @@ export class TitloService {
       throw new ApiError("invalid_input", "deposit + n × unitPrice must equal hpPrice", {
         expected: (i.deposit + BigInt(i.n) * i.unitPrice).toString(),
       });
+    if (i.currency === "tNGN" && !this.tngn) throw new ApiError("invalid_input", "tNGN is not configured on this server");
     const seed = bytesToHex(randomBytes(32));
     const id = bytesToHex(randomBytes(32));
     const a: AgreementRec = {
@@ -250,6 +273,7 @@ export class TitloService {
       x0: await chainRoot(seed, id, i.n), seedEnc: this.store.encryptSeed(seed),
       chain: newChainState(i.n), invoices: [], receipts: [], refunds: [], returns: [], tenders: [],
       onchain: { anchors: [], errors: [] },
+      ...(i.currency === "tNGN" ? { currency: "tNGN" as const } : {}),
     };
     const buyerToken = randomBytes(24).toString("hex");
     a.buyerTokenHash = bytesToHex(createHash("sha256").update(buyerToken).digest()) as Hex32;
@@ -283,6 +307,7 @@ export class TitloService {
     return {
       agreement_id: a.id,
       network: "testnet",
+      ...this.currencyOf(a),
       units_paid: a.chain.last,
       units_total: a.n,
       instalments_paid: paid.toString(),
@@ -327,8 +352,8 @@ export class TitloService {
     const amount = priceFor(plan.units, BigInt(a.unitPrice));
     const description = `Titlo ${a.assetType} ${a.id.slice(0, 10)} units ${plan.hashIndex + 1}-${plan.preimageIndex} (testnet)`;
     const params = kind === "hold"
-      ? holdInvoiceParams({ paymentHash: hash, amount, description, expirySec: holdSeconds, finalExpiryDeltaMs: HOLD_FINAL_EXPIRY_DELTA_MS })
-      : await chainInvoiceParams({ preimage: await linkAt(seed, a.id, a.n, plan.preimageIndex), expectedPaymentHash: hash, amount, description, expirySec: NORMAL_INVOICE_EXPIRY_S });
+      ? holdInvoiceParams({ paymentHash: hash, amount, description, expirySec: holdSeconds, finalExpiryDeltaMs: HOLD_FINAL_EXPIRY_DELTA_MS, udtTypeScript: this.udtOf(a) })
+      : await chainInvoiceParams({ preimage: await linkAt(seed, a.id, a.n, plan.preimageIndex), expectedPaymentHash: hash, amount, description, expirySec: NORMAL_INVOICE_EXPIRY_S, udtTypeScript: this.udtOf(a) });
     // Burn the hash before calling the node: if the RPC succeeds but we crash, we must never reuse it.
     a.chain = markIssued(a.chain, plan);
     await this.store.save();
@@ -415,7 +440,10 @@ export class TitloService {
   private async keysendToBuyer(a: AgreementRec, amount: bigint, tag: string) {
     if (!a.buyerPubkey) throw new ApiError("invalid_input", "buyer Fiber node not registered yet (POST /agreements/{id}/node)");
     const records: Record<Hex, Hex> = { "0x1": hexUtf8("titlo"), "0x2": a.id, "0x3": hexUtf8(tag.slice(0, 64)) };
-    const s = await this.fiber.sendPayment({ target_pubkey: a.buyerPubkey, amount: `0x${amount.toString(16)}`, keysend: true, custom_records: records, timeout: "0x3c", max_fee_amount: `0x${MAX_FEE.toString(16)}` });
+    const udt = this.udtOf(a);
+    // Routing-fee cap: 0.1 CKB, or 5 tNGN for token payments.
+    const maxFee = udt ? 500n : MAX_FEE;
+    const s = await this.fiber.sendPayment({ target_pubkey: a.buyerPubkey, amount: `0x${amount.toString(16)}`, keysend: true, custom_records: records, timeout: "0x3c", max_fee_amount: `0x${maxFee.toString(16)}`, ...(udt ? { udt_type_script: udt } : {}) });
     let p = s;
     for (let i = 0; i < 60 && (p.status === "Created" || p.status === "Inflight"); i++) {
       await new Promise((r) => setTimeout(r, 1000));
@@ -458,7 +486,7 @@ export class TitloService {
     const rows = this.store.all().map((a) => {
       const st = this.status(a.id);
       return {
-        agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, created_at: a.createdAt, accepted: !!a.acceptance,
+        agreement_id: a.id, currency: a.currency ?? "CKB", asset_type: a.assetType, asset: a.assetDescription, created_at: a.createdAt, accepted: !!a.acceptance,
         n: a.n, unit_price: a.unitPrice, hp_price: a.hpPrice, deposit: a.deposit, units_paid: st.units_paid, total_paid: st.total_paid,
         remaining: st.remaining, protected: st.protected, completed: a.chain.last >= a.n, arrears_units: this.arrearsOf(a).arrears_units,
         x0: a.x0, agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
@@ -466,7 +494,7 @@ export class TitloService {
         latest_receipt: a.receipts.length ? (() => { const r = a.receipts.reduce((m, x) => (x.j > m.j ? x : m)); return { j: r.j, link: r.link }; })() : null,
       };
     });
-    return { generated_at: now(), network: "testnet", currency: "CKB (testnet) shannons", count: rows.length,
+    return { generated_at: now(), network: "testnet", currency: "per agreement: CKB rows in shannons, tNGN rows in base units (100 = 1 tNGN)", count: rows.length,
       verify: "POST /api/v1/verify/chain {agreement_tx, link, j} checks latest_receipt against x0 on CKB testnet", agreements: rows };
   }
 
@@ -499,7 +527,7 @@ export class TitloService {
       title: "Statement of account (testnet)",
       generated_at: now(),
       network: "testnet",
-      currency: "CKB (testnet), amounts in shannons (1 CKB = 100000000)",
+      currency: a.currency === "tNGN" ? "tNGN (testnet), amounts in base units (100 = 1 tNGN)" : "CKB (testnet), amounts in shannons (1 CKB = 100000000)",
       agreement: {
         id: a.id, asset_type: a.assetType, asset_description: a.assetDescription, created_at: a.createdAt,
         cash_price: a.cashPrice, hp_price: a.hpPrice, deposit: a.deposit, instalments: a.n, instalment_amount: a.unitPrice,
@@ -580,7 +608,7 @@ export class TitloService {
     const a = this.must(id);
     return {
       agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
-      title: a.onchain.title ? { spore_id: a.onchain.title.sporeId, mint_tx: a.onchain.title.mintTx, deposit_shannons: a.onchain.title.depositShannons,
+      title: a.onchain.title ? { spore_id: a.onchain.title.sporeId, mint_tx: a.onchain.title.mintTx, deposit_shannons: a.onchain.title.depositShannons, deposit_tngn_units: a.onchain.title.depositUdt ?? null,
         held_by: a.onchain.title.releaseTx ? "buyer" : "titlo-lock", release_tx: a.onchain.title.releaseTx ?? null, released_at: a.onchain.title.releasedAt ?? null,
         lock_code_hash: this.titleLock?.codeHash ?? null, lock_code_tx: this.titleLock?.txHash ?? null } : null,
       anchors: a.onchain.anchors, tenders: a.tenders.map((t) => ({ id: t.id, tx: t.txHash ?? null })),

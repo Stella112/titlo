@@ -44,7 +44,7 @@ All ids and receipts are `0x` followed by 64 hex characters.
 | `titlo_request_grace` | buyer | `agreement_id`, `days` (1–3), `reason` | A day pass signed with the lender's CKB key. The bike controller verifies it. Maximum 3 grace days per agreement. |
 | `titlo_share_history` | buyer | `agreement_id` | A public `/verify` link for each receipt |
 
-| `titlo_create_agreement` | lender | `asset_type`, `asset_description`, `n`, `unit_price`, `cash_price`, `hp_price`, `deposit` (shannons; deposit + n × unit_price = hp_price) | `agreement_id`, `x0`, `buyer_link`. The link holds the buyer token, so share it with the buyer only. |
+| `titlo_create_agreement` | lender | `asset_type`, `asset_description`, `n`, `unit_price`, `cash_price`, `hp_price`, `deposit` (deposit + n × unit_price = hp_price), optional `currency`: `CKB` (default; amounts in shannons) or `tNGN` (testnet token; amounts in base units, 100 = 1 tNGN) | `agreement_id`, `x0`, `buyer_link`. The link holds the buyer token, so share it with the buyer only. |
 | `titlo_settle_day` | lender (money; capped, audited) | `agreement_id`, `day` | The held payment for link `day` is collected. |
 | `titlo_cancel_day` | lender (money; capped, audited) | `agreement_id`, `day` | The hold is cancelled and the buyer's held payment is released back automatically. |
 | `titlo_send_rebate` | lender (money; capped, audited) | `agreement_id`, `amount` (shannons), `reason` | A keysend rebate to the buyer's Fiber node, with its status. |
