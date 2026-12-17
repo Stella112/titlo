@@ -24,7 +24,7 @@ export interface InvoiceRec {
 }
 
 export interface ReceiptRec { j: number; link: Hex32; paymentHash: Hex32; units: number; amount: string; paidAt: string }
-export interface RefundRec { kind: "hold_cancel" | "keysend"; paymentHash: Hex32; amount: string; reason: string; status: string; at: string; customRecords?: Record<string, string> }
+export interface RefundRec { kind: "hold_cancel" | "keysend" | "rebate"; paymentHash: Hex32; amount: string; reason: string; status: string; at: string; customRecords?: Record<string, string> }
 export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string; txHash?: string }
 export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32; txHash?: string }
 export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: string; at: string }

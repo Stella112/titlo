@@ -5,6 +5,8 @@ import { loadConfig } from "./config.js";
 import { buildServer } from "./server.js";
 import { TitloService } from "./service.js";
 import { Store } from "./store.js";
+import { Audit, type LenderKey } from "./audit.js";
+import { Webhooks } from "./webhooks.js";
 
 const cfg = loadConfig();
 const store = new Store(cfg.dataFile, cfg.storeKey);
@@ -25,5 +27,19 @@ setInterval(async () => {
   try { await svc.tick(); } finally { running = false; }
 }, cfg.pollMs);
 
-const app = buildServer(svc, { lender: cfg.bearerLender, buyer: cfg.bearerBuyer });
+// Lender keys with per-key caps (Phase 11). The optional "agent" key is the one to give an AI assistant.
+const CKB = 100_000_000n;
+const ckbEnv = (k: string, d: bigint) => (process.env[k] ? BigInt(process.env[k]!) : d);
+const keys: LenderKey[] = [{ id: "lender", token: cfg.bearerLender, caps: {
+  rebatePerCall: ckbEnv("LENDER_CAP_REBATE_PER_CALL", 10n * CKB), rebatePerDay: ckbEnv("LENDER_CAP_REBATE_PER_DAY", 50n * CKB), holdActionsPerDay: Number(process.env.LENDER_CAP_HOLD_ACTIONS_PER_DAY ?? 200) } }];
+if (process.env.API_BEARER_LENDER_AGENT) keys.push({ id: "agent", token: process.env.API_BEARER_LENDER_AGENT, caps: {
+  rebatePerCall: ckbEnv("AGENT_CAP_REBATE_PER_CALL", 1n * CKB), rebatePerDay: ckbEnv("AGENT_CAP_REBATE_PER_DAY", 2n * CKB), holdActionsPerDay: Number(process.env.AGENT_CAP_HOLD_ACTIONS_PER_DAY ?? 20) } });
+const dataDir = cfg.dataFile.replace(/[\\/][^\\/]+$/, "");
+const audit = new Audit(process.env.AUDIT_FILE ?? `${dataDir}/audit.jsonl`, keys);
+await audit.load();
+const webhooks = new Webhooks(process.env.WEBHOOKS_FILE ?? `${dataDir}/webhooks.json`);
+await webhooks.load();
+svc.webhooks = webhooks;
+
+const app = buildServer(svc, { buyer: cfg.bearerBuyer }, audit, webhooks);
 await app.listen({ port: cfg.port, host: cfg.host });

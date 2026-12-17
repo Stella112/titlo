@@ -661,3 +661,49 @@ Cost is about 3.4K cycles per SHA-256 link. Even N=2000 is about 0.2% of the 3.5
 ### Not done
 - Path (c), the lender reclaim, is tested only in ckb-debugger, not on-chain; it needs a 30-day relative timelock.
 - Path (b), co-sign, is also tested in ckb-debugger only.
+
+---
+
+## Phase 11: lender MCP tools and webhooks (SHOULD)
+
+Started 2026-12-17 ~22:38 UTC with Maris's go-ahead.
+
+### Plan
+- **Caps and audit:** enforced in the API (`services/api/src/audit.ts`), so REST and MCP behave the same.
+  - Each lender key has its own caps: rebate per call, rebates per day, and settle + cancel per day.
+  - Every settle, cancel and rebate is appended to `/opt/titlo/data/audit.jsonl` (mode 600), refusals included.
+  - A second lender key, `agent` (`API_BEARER_LENDER_AGENT`, generated on the VPS and never printed), has tight caps: 1 CKB per call, 2 CKB per day, 20 hold actions per day. It is meant to be handed to an AI assistant.
+- **Webhooks** (`services/api/src/webhooks.ts`): HMAC-SHA256 over `"<t>.<raw body>"` in `Titlo-Signature: t=…,v1=…`, with 4 attempts. Subscriptions are stored in `/opt/titlo/data/webhooks.json` (mode 600). URLs must be https, or http to 127.0.0.1 only.
+- **Events emitted:**
+  - `payment.received` and `hold.settled` from `refreshInvoice`;
+  - `hold.cancelled` and `hold.expired` from `cancelReceivedHold`;
+  - `return.requested`, `tender.recorded`, `protected.reached` and `title.released` from their flows.
+- **New API routes:** `POST /agreements/{id}/rebates` (keysend with custom_records; the keysend code is shared with returns), `GET /portfolio/arrears`, `GET /portfolio/export` (JSON or `?format=csv`), `GET /lender/usage`, `GET /lender/audit`, and `POST/GET/DELETE /webhooks`.
+- **MCP:** six lender tools — `titlo_create_agreement`, `titlo_settle_day`, `titlo_cancel_day`, `titlo_send_rebate`, `titlo_list_arrears`, `titlo_export_portfolio`. They forward the caller's key, so the API's caps apply.
+- **Arrears rule** (testnet demo): one instalment due per day from acceptance (or creation), net of grace days.
+
+### GATE: 2026-12-17 22:50:57–22:51:04 UTC: PASS (`services/mcp/scripts/phase11-gate.ts` on beam)
+- **Client:** the official MCP SDK client over streamable HTTP, using the **agent** key.
+- **tools/list:** 14 tools, including the 6 lender tools.
+- **titlo_create_agreement via MCP:** created agreement `0x12dbeac7…eca9`.
+- **Hold flow:**
+  - Hold for day 1 paid by the buyer-test node, then `titlo_settle_day` via MCP → the buyer's payment is **Success**.
+  - Hold for day 2 paid, then `titlo_cancel_day` via MCP → the buyer's payment is **Failed** (held funds released back).
+- **Rebate caps (agent key):**
+  - 1 CKB → Success.
+  - 1.5 CKB → `limit_exceeded` ("rebate above this key's per-call cap").
+  - 1 CKB → Success (2 CKB used today).
+  - 0.5 CKB → `limit_exceeded` ("…daily cap").
+- **Buyer token:** refused on `titlo_send_rebate` with `not_authorised`.
+- **Read tools:** `titlo_list_arrears` returned 3 agreements in arrears. `titlo_export_portfolio` returned 11 agreements, including this one.
+- **Audit trail for this agreement:** `agent:hold.settle:ok agent:hold.cancel:ok agent:rebate.send:ok agent:rebate.send:refused agent:rebate.send:ok agent:rebate.send:refused`.
+- **Webhooks:**
+  - The local receiver on 127.0.0.1:8860 got `payment.received`, `hold.settled` and `hold.cancelled`, each verified with the `docs/webhooks.md` check.
+  - A replayed delivery with the amount changed in the body → 401 (signature mismatch).
+  - A signature made with the wrong secret → rejected.
+- Output: `PHASE 11 GATE: PASS`.
+
+### Docs
+- New: `docs/webhooks.md` (events, signature scheme, verification code in TS and Python).
+- Updated: `docs/mcp.md` (lender tools, keys and caps), `docs/api.md` (new routes and curl examples).
+- `docs/openapi.yaml` regenerated: 30 operations.

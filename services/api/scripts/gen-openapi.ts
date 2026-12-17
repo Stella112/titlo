@@ -4,7 +4,7 @@ import { z } from "zod";
 import { schemas } from "../src/server.js";
 
 type Access = "public" | "buyer" | "lender";
-type Route = { m: "get" | "post"; p: string; a: Access; s: string; body?: keyof typeof schemas; d?: string; ok?: number };
+type Route = { m: "get" | "post" | "delete"; p: string; a: Access; s: string; body?: keyof typeof schemas; d?: string; ok?: number };
 const routes: Route[] = [
   { m: "post", p: "/agreements", a: "lender", s: "Create an agreement (hash chain seeded server-side; returns buyer_token once)", body: "createAgreement", ok: 201 },
   { m: "get", p: "/agreements/{id}", a: "public", s: "Agreement terms, x0, status" },
@@ -27,6 +27,15 @@ const routes: Route[] = [
   { m: "post", p: "/verify", a: "public", s: "Verify a receipt against the API's stored x0", body: "verify" },
   { m: "post", p: "/verify/chain", a: "public", s: "Verify a receipt against the agreement recorded on CKB testnet", body: "verifyChain" },
   { m: "get", p: "/hub", a: "public", s: "Hub WSS multiaddr and hop hints for browser nodes" },
+  { m: "post", p: "/agreements/{id}/release", a: "public", s: "Release title Spore + deposit to the buyer with the final receipt x_N (enforced by titlo-lock on CKB)", body: "release" },
+  { m: "post", p: "/agreements/{id}/rebates", a: "lender", s: "Keysend rebate to the buyer (per-key caps; audited)", body: "rebate", ok: 201 },
+  { m: "get", p: "/portfolio/arrears", a: "lender", s: "Agreements behind schedule" },
+  { m: "get", p: "/portfolio/export", a: "lender", s: "Portfolio with proofs (JSON, or CSV with ?format=csv)" },
+  { m: "get", p: "/lender/usage", a: "lender", s: "Calling key's caps and today's usage" },
+  { m: "get", p: "/lender/audit", a: "lender", s: "Audit log of lender money actions (incl. refusals)" },
+  { m: "post", p: "/webhooks", a: "lender", s: "Register an HMAC-signed webhook (secret returned once)", body: "webhook", ok: 201 },
+  { m: "get", p: "/webhooks", a: "lender", s: "List webhooks and recent deliveries" },
+  { m: "delete", p: "/webhooks/{wid}", a: "lender", s: "Remove a webhook" },
 ];
 
 const js = (k: keyof typeof schemas) => z.toJSONSchema(schemas[k], { io: "input", unrepresentable: "any", target: "draft-2020-12" });
@@ -39,6 +48,7 @@ const paths: Record<string, Record<string, unknown>> = {};
 for (const r of routes) {
   const params = [
     ...(r.p.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: hex32, description: "Agreement id" }] : []),
+    ...(r.p.includes("{wid}") ? [{ name: "wid", in: "path", required: true, schema: { type: "string" } }] : []),
     ...(r.p.includes("{day}") ? [{ name: "day", in: "path", required: true, schema: { type: "integer", minimum: 1 } }] : []),
   ];
   (paths[r.p] ??= {})[r.m] = {

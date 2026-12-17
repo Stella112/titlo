@@ -44,5 +44,21 @@ curl -X POST $B/agreements/$AG/holds/1/cancel -H "authorization: Bearer $LENDER"
 curl -X POST $B/agreements/$AG/anchor -H "authorization: Bearer $LENDER"
 ```
 
-Not yet built:
-- Webhooks (HMAC-signed), and the routes `/rebates`, `/portfolio/export` and `/schemes/{id}/summary`: Phases 11–12.
+Lender routes added in Phase 11. The settle, cancel and rebate routes are capped per key and audited, as `docs/mcp.md` describes.
+
+```bash
+curl -X POST $B/agreements/$AG/rebates -H "authorization: Bearer $LENDER" $J -d '{"amount":"100000000","reason":"downtime goodwill"}'
+curl $B/portfolio/arrears -H "authorization: Bearer $LENDER"
+curl "$B/portfolio/export?format=csv" -H "authorization: Bearer $LENDER"
+curl $B/lender/usage -H "authorization: Bearer $LENDER"
+curl $B/lender/audit -H "authorization: Bearer $LENDER"
+curl -X POST $B/webhooks -H "authorization: Bearer $LENDER" $J -d '{"url":"https://example.org/titlo"}'
+curl $B/webhooks -H "authorization: Bearer $LENDER"
+curl -X DELETE $B/webhooks/<id> -H "authorization: Bearer $LENDER"
+```
+
+`POST /agreements/{id}/release` is public. Its body is `{"link": x_N}`, or no link once the agreement is completed. It releases the title and deposit to the buyer, and CKB (titlo-lock) enforces this.
+
+Webhook signature guide: `docs/webhooks.md`.
+
+Not yet built: `/schemes/{id}/summary` (Phase 12).

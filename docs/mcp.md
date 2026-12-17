@@ -13,10 +13,18 @@ Titlo runs on CKB testnet and Fiber testnet only. No real money is involved.
 |---|---|---|
 | public | no token | `titlo_verify_receipt`, `titlo_get_agreement`, `titlo_get_status`, `titlo_get_statement` |
 | buyer | `Authorization: Bearer <token>` (the per-agreement buyer token from the agreement link `#k=…`, or a buyer API key) | `titlo_request_invoice`, `titlo_request_return`, `titlo_request_grace`, `titlo_share_history` |
-| lender | lender API key | Phase 11 (not yet exposed): `titlo_create_agreement`, `titlo_settle_day`, `titlo_cancel_day`, `titlo_send_rebate`, `titlo_list_arrears`, `titlo_export_portfolio` |
+| lender | a lender key: `lender` (full) or `agent` (tight caps; give this one to an AI assistant) | `titlo_create_agreement`, `titlo_settle_day`, `titlo_cancel_day`, `titlo_send_rebate`, `titlo_list_arrears`, `titlo_export_portfolio` |
 
 How access is enforced:
 - The MCP server forwards the caller's bearer token to the REST API, which enforces access. The MCP server holds no keys of its own.
+- **Lender money tools are capped and audited.** `titlo_settle_day`, `titlo_cancel_day` and `titlo_send_rebate` are capped per key by the API, and every call is written to an audit log, refusals included (`GET /lender/audit`). A call over a cap returns `limit_exceeded`. The defaults (set by env on the API):
+
+  | key | rebate per call | rebates per day | settle + cancel per day |
+  |---|---|---|---|
+  | `lender` | 10 CKB | 50 CKB | 200 |
+  | `agent` | 1 CKB | 2 CKB | 20 |
+
+  `GET /lender/usage` shows the calling key's caps and what it has used today.
 - **Buyer tools never pay.** `titlo_request_invoice` returns a Fiber invoice, which the buyer confirms and pays in the Titlo app.
 
 Errors come back as `isError: true` with the text `{"error":{"code","message","details"}}`. The codes are the same as the REST API's (`not_authorised`, `invalid_input`, `not_found`, `invoice_exists`, `limit_exceeded`, …).
@@ -36,9 +44,14 @@ All ids and receipts are `0x` followed by 64 hex characters.
 | `titlo_request_grace` | buyer | `agreement_id`, `days` (1–3), `reason` | A day pass signed with the lender's CKB key. The bike controller verifies it. Maximum 3 grace days per agreement. |
 | `titlo_share_history` | buyer | `agreement_id` | A public `/verify` link for each receipt |
 
-Deferred to later phases:
-- `titlo_check_contract` and `titlo_build_rights_pack` (AI, Phase 10).
-- The lender tools (Phase 11).
+| `titlo_create_agreement` | lender | `asset_type`, `asset_description`, `n`, `unit_price`, `cash_price`, `hp_price`, `deposit` (shannons; deposit + n × unit_price = hp_price) | `agreement_id`, `x0`, `buyer_link`. The link holds the buyer token, so share it with the buyer only. |
+| `titlo_settle_day` | lender (money; capped, audited) | `agreement_id`, `day` | The held payment for link `day` is collected. |
+| `titlo_cancel_day` | lender (money; capped, audited) | `agreement_id`, `day` | The hold is cancelled and the buyer's held payment is released back automatically. |
+| `titlo_send_rebate` | lender (money; capped, audited) | `agreement_id`, `amount` (shannons), `reason` | A keysend rebate to the buyer's Fiber node, with its status. |
+| `titlo_list_arrears` | lender | none | Agreements behind schedule (1 instalment per day from acceptance, net of grace days). |
+| `titlo_export_portfolio` | lender | none | Every agreement with totals, on-chain refs and its latest receipt, which can be checked with `/verify/chain`. |
+
+Deferred to Phase 10: `titlo_check_contract` and `titlo_build_rights_pack` (AI).
 
 ## Resources
 

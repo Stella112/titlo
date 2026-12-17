@@ -3,6 +3,8 @@ import { z } from "zod";
 import { verifyLink } from "@titlo/core";
 import { ApiError, toEnvelope } from "./errors.js";
 import type { TitloService } from "./service.js";
+import type { Audit, LenderKey } from "./audit.js";
+import { EVENT_TYPES, type Webhooks } from "./webhooks.js";
 
 const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "0x-prefixed 32-byte hex").transform((s) => s.toLowerCase() as `0x${string}`);
 const amount = z.union([z.string().regex(/^[0-9]+$/), z.number().int().nonnegative()]).transform((v) => BigInt(v));
@@ -30,13 +32,15 @@ export const schemas = {
   verify: z.object({ agreement_id: hex32, link: hex32, j: z.number().int().min(0) }),
   release: z.object({ link: hex32.optional() }),
   verifyChain: z.object({ agreement_tx: hex32, link: hex32, j: z.number().int().min(0), anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(), protected_tx: hex32.optional() }),
+  rebate: z.object({ amount, reason: z.string().min(1).max(60) }),
+  webhook: z.object({ url: z.string().url().max(500), events: z.array(z.enum(EVENT_TYPES)).max(20).optional() }),
   holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
   idParam: z.object({ id: hex32 }),
 };
 
 type Role = "public" | "buyer" | "lender";
 
-export function buildServer(svc: TitloService, tokens: { lender: string; buyer: string }) {
+export function buildServer(svc: TitloService, tokens: { buyer: string }, audit: Audit, webhooks: Webhooks) {
   const app = Fastify({ logger: { level: "info", redact: ["req.headers.authorization"] } });
 
   const auth = (role: Role) => async (req: FastifyRequest) => {
@@ -44,8 +48,10 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
     const h = req.headers.authorization ?? "";
     const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
     const id = (req.params as { id?: string } | undefined)?.id?.toLowerCase();
-    const ok = role === "lender" ? tok === tokens.lender
-      : tok === tokens.buyer || tok === tokens.lender || (!!id && svc.buyerTokenOk(id, tok));
+    const lk = audit.keyFor(tok);
+    if (lk) (req as FastifyRequest & { lenderKey?: LenderKey }).lenderKey = lk;
+    const ok = role === "lender" ? !!lk
+      : tok === tokens.buyer || !!lk || (!!id && svc.buyerTokenOk(id, tok));
     if (!ok) throw new ApiError("not_authorised", `${role} bearer token required`);
   };
   const parse = <T extends z.ZodTypeAny>(s: T, v: unknown): z.infer<T> => {
@@ -62,6 +68,11 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
   app.setNotFoundHandler((_req, reply) => reply.status(404).send({ error: { code: "not_found", message: "route not found" } }));
 
   const P = "/api/v1";
+  const keyOf = (req: FastifyRequest) => {
+    const k = (req as FastifyRequest & { lenderKey?: LenderKey }).lenderKey;
+    if (!k) throw new ApiError("not_authorised", "lender key required");
+    return k;
+  };
   app.get("/healthz", async () => ({ ok: true, network: "testnet" }));
 
   app.post(`${P}/agreements`, { preHandler: auth("lender") }, async (req, reply) => {
@@ -124,12 +135,37 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
   });
   app.post(`${P}/agreements/:id/holds/:day/settle`, { preHandler: auth("lender") }, async (req) => {
     const { id, day } = parse(schemas.holdParams, req.params);
-    return svc.settleHold(id, day);
+    return audit.run(keyOf(req), "hold.settle", id, svc.holdAmount(id, day), () => svc.settleHold(id, day));
   });
   app.post(`${P}/agreements/:id/holds/:day/cancel`, { preHandler: auth("lender") }, async (req) => {
     const { id, day } = parse(schemas.holdParams, req.params);
-    return svc.cancelHold(id, day);
+    return audit.run(keyOf(req), "hold.cancel", id, svc.holdAmount(id, day), () => svc.cancelHold(id, day));
   });
+  app.post(`${P}/agreements/:id/rebates`, { preHandler: auth("lender") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = parse(schemas.rebate, req.body);
+    const out = await audit.run(keyOf(req), "rebate.send", id, b.amount, () => svc.sendRebate(id, b.amount, b.reason));
+    reply.status(201);
+    return out;
+  });
+  app.get(`${P}/portfolio/arrears`, { preHandler: auth("lender") }, async () => ({ arrears: svc.listArrears() }));
+  app.get(`${P}/portfolio/export`, { preHandler: auth("lender") }, async (req, reply) => {
+    const out = svc.portfolio();
+    if ((req.query as { format?: string }).format !== "csv") return out;
+    const cols = ["agreement_id", "asset_type", "n", "units_paid", "total_paid", "remaining", "protected", "completed", "arrears_units", "x0", "agreement_tx", "protected_tx", "title_spore", "title_release_tx"] as const;
+    const rows = out.agreements.map((r) => [...cols.map((c) => String(r[c] ?? "")), r.latest_receipt?.j ?? "", r.latest_receipt?.link ?? ""].join(","));
+    reply.header("content-type", "text/csv; charset=utf-8");
+    return [[...cols, "latest_j", "latest_receipt"].join(","), ...rows].join("\n") + "\n";
+  });
+  app.get(`${P}/lender/usage`, { preHandler: auth("lender") }, async (req) => audit.usage(keyOf(req)));
+  app.get(`${P}/lender/audit`, { preHandler: auth("lender") }, async () => ({ audit: audit.list() }));
+  app.post(`${P}/webhooks`, { preHandler: auth("lender") }, async (req, reply) => {
+    const b = parse(schemas.webhook, req.body);
+    reply.status(201);
+    return webhooks.add(b.url, b.events);
+  });
+  app.get(`${P}/webhooks`, { preHandler: auth("lender") }, async () => ({ webhooks: webhooks.list(), deliveries: webhooks.deliveries() }));
+  app.delete(`${P}/webhooks/:wid`, { preHandler: auth("lender") }, async (req) => webhooks.remove(String((req.params as { wid: string }).wid)));
   app.post(`${P}/agreements/:id/returns`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.ret, req.body);

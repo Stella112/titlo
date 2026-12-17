@@ -38,7 +38,7 @@ export function buildServer(defaultToken?: string): McpServer {
   const wrap = <A,>(fn: (a: A, token?: string) => Promise<ReturnType<typeof ok>>) =>
     async (a: A, extra: { authInfo?: { token: string } }) => { try { return await fn(a, extra.authInfo?.token ?? defaultToken); } catch (e) { return fail(e); } };
   const s = new McpServer({ name: "titlo", version: "0.1.0" }, {
-    instructions: `${TESTNET} Public tools need no token. Buyer tools need the buyer's bearer token (from the agreement share link) or a buyer API key; they never move money — titlo_request_invoice returns an invoice the buyer confirms in the Titlo app. Receipts are SHA-256 hash-chain links verifiable against the agreement recorded on CKB.`,
+    instructions: `${TESTNET} Public tools need no token. Buyer tools need the buyer's bearer token (from the agreement share link) or a buyer API key; they never move money — titlo_request_invoice returns an invoice the buyer confirms in the Titlo app. Lender tools need a lender key; money tools (settle/cancel/rebate) are capped per key and audited by the API. Receipts are SHA-256 hash-chain links verifiable against the agreement recorded on CKB.`,
   });
 
   // ---------- public ----------
@@ -109,6 +109,63 @@ export function buildServer(defaultToken?: string): McpServer {
     title: "Share payment history (buyer)", description: "Buyer. Public verify links for every receipt (anyone can check them against CKB).",
     inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
   }, wrap(async (a: { agreement_id: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/share`, token))));
+
+  // ---------- lender (API enforces per-key caps + audit on money tools) ----------
+  const shannons = z.string().regex(/^[0-9]+$/, "integer shannons (1 CKB = 100000000)");
+  s.registerTool("titlo_create_agreement", {
+    title: "Create an agreement (lender)",
+    description: "Lender. Creates a hire-purchase agreement (testnet). The hash chain is seeded server-side. Returns the buyer link to share (contains the buyer's token; share only with the buyer). deposit + n × unit_price must equal hp_price.",
+    inputSchema: {
+      asset_type: z.enum(["bike", "car", "solar", "phone"]), asset_description: z.string().min(1).max(200),
+      n: z.number().int().min(1).max(2000).describe("Number of daily instalments"),
+      unit_price: shannons, cash_price: shannons, hp_price: shannons, deposit: shannons,
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+  }, wrap(async (a: Record<string, unknown>, token) => {
+    const ag = (await api("POST", "/agreements", token, a)) as { id: string; x0: string; buyer_token: string };
+    const link = `https://titlo.16-61-50-207.sslip.io/a/${ag.id}#k=${ag.buyer_token}`;
+    return ok({ agreement_id: ag.id, x0: ag.x0, buyer_link: link }, `Agreement ${ag.id} created (testnet). Share the buyer link with the buyer only.`);
+  }));
+
+  s.registerTool("titlo_settle_day", {
+    title: "Settle a held day (lender)",
+    description: "Lender, moves money. Settles the hold invoice for instalment link `day` (the buyer's held payment is collected; the receipt is revealed). Subject to the key's daily cap; audited.",
+    inputSchema: { agreement_id: hex32, day: z.number().int().min(1).describe("Link index of the held day (from titlo_get_status holds_pending)") },
+    annotations: { destructiveHint: true, idempotentHint: false },
+  }, wrap(async (a: { agreement_id: string; day: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/holds/${a.day}/settle`, token), `Day ${a.day} settled.`)));
+
+  s.registerTool("titlo_cancel_day", {
+    title: "Cancel a held day (lender)",
+    description: "Lender, moves money. Cancels the hold for `day`: the buyer's held payment is released back automatically (e.g. lender-caused downtime). Subject to the key's daily cap; audited.",
+    inputSchema: { agreement_id: hex32, day: z.number().int().min(1) },
+    annotations: { destructiveHint: true, idempotentHint: false },
+  }, wrap(async (a: { agreement_id: string; day: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/holds/${a.day}/cancel`, token), `Day ${a.day} cancelled; buyer refunded automatically.`)));
+
+  s.registerTool("titlo_send_rebate", {
+    title: "Send a rebate to the buyer (lender)",
+    description: "Lender, moves money. Keysend rebate (testnet CKB) to the buyer's Fiber node. Capped per call and per day for the calling key; refusals and payments are audited.",
+    inputSchema: { agreement_id: hex32, amount: shannons, reason: z.string().min(1).max(60) },
+    annotations: { destructiveHint: true, idempotentHint: false },
+  }, wrap(async (a: { agreement_id: string; amount: string; reason: string }, token) => {
+    const r = (await api("POST", `/agreements/${a.agreement_id}/rebates`, token, { amount: a.amount, reason: a.reason })) as { status: string; amount: string };
+    return ok(r, `Rebate ${ckbShannons(r.amount)}: ${r.status}.`);
+  }));
+
+  s.registerTool("titlo_list_arrears", {
+    title: "List agreements in arrears (lender)", description: "Lender. Agreements behind schedule (1 instalment per day from acceptance, net of grace days), most behind first.",
+    inputSchema: {}, annotations: { readOnlyHint: true },
+  }, wrap(async (_a: Record<string, never>, token) => {
+    const r = (await api("GET", "/portfolio/arrears", token)) as { arrears: unknown[] };
+    return ok(r, `${r.arrears.length} agreement(s) in arrears.`);
+  }));
+
+  s.registerTool("titlo_export_portfolio", {
+    title: "Export portfolio with proofs (lender)", description: "Lender. All agreements with totals, on-chain refs and each one's latest receipt (verifiable against x0 on CKB).",
+    inputSchema: {}, annotations: { readOnlyHint: true },
+  }, wrap(async (_a: Record<string, never>, token) => {
+    const r = (await api("GET", "/portfolio/export", token)) as { count: number };
+    return ok(r, `${r.count} agreement(s) exported.`);
+  }));
 
   // ---------- resources ----------
   const res = (name: string, suffix: string, path: (id: string) => string, description: string) =>

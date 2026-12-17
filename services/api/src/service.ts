@@ -8,6 +8,7 @@ import { acceptanceMessage, ccc, mintTitle, readRecord, relativeBlocks, releaseT
 import { verifyLink } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
+import type { EventType, Webhooks } from "./webhooks.js";
 
 const now = () => new Date().toISOString();
 /** Title custody (Phase 8): deposit cell holds max(deposit, this) so it covers its own occupied capacity (153 CKB). */
@@ -61,6 +62,12 @@ export class TitloService {
   async init() {
     const info = await this.fiber.nodeInfo();
     this.lenderPubkey = info.pubkey;
+  }
+
+  /** HMAC-signed webhooks (Phase 11); fire-and-forget. */
+  webhooks?: Webhooks;
+  private emit(type: EventType, a: AgreementRec, data: Record<string, unknown>) {
+    try { this.webhooks?.emit(type, { agreement_id: a.id, ...data }); } catch (e) { console.error(`webhook ${type}: ${(e as Error).message}`); }
   }
 
   /** titlo-lock code cell (Phase 8); title custody is off when unset. */
@@ -123,6 +130,7 @@ export class TitloService {
     catch (e) { throw new ApiError("invalid_input", "release rejected by CKB (titlo-lock): wrong receipt or already spent", { cause: (e as Error).message.slice(0, 300) }); }
     t.releaseTx = r.txHash; t.releasedAt = now();
     await this.store.save();
+    this.emit("title.released", a, { spore_id: t.sporeId, release_tx: r.txHash, buyer_address: a.buyerAddress });
     return { release_tx: r.txHash, explorer: EXPLORER + r.txHash, already: false };
   }
 
@@ -344,6 +352,9 @@ export class TitloService {
     return h;
   }
 
+  /** Amount of the received hold for `day` (for caps/audit); throws not_found like settle/cancel. */
+  holdAmount(id: string, day: number) { return BigInt(this.findHold(this.must(id), day).amount); }
+
   async settleHold(id: string, day: number) {
     const a = this.must(id);
     const h = this.findHold(a, day);
@@ -365,6 +376,7 @@ export class TitloService {
     this.close(h, r.status === "Cancelled" ? "Cancelled" : (r.status as InvoiceRec["state"]), reason);
     a.refunds.push({ kind: "hold_cancel", paymentHash: h.paymentHash, amount: h.amount, reason, status: "released", at: now() });
     await this.store.save();
+    this.emit(reason === "hold_expired" ? "hold.expired" : "hold.cancelled", a, { day: h.preimageIndex, payment_hash: h.paymentHash, amount: h.amount, reason });
   }
 
   async requestReturn(id: string, reason: string, refundUnits: number) {
@@ -381,20 +393,15 @@ export class TitloService {
       const already = a.refunds.filter((r) => r.kind === "keysend" && r.status === "Success").reduce((s, r) => s + BigInt(r.amount), 0n);
       if (amount > paid - already) throw new ApiError("limit_exceeded", "refund exceeds amount paid", { paid: (paid - already).toString() });
       if (!a.buyerPubkey) throw new ApiError("invalid_input", "buyer Fiber node not registered yet (POST /agreements/{id}/node)");
-      const records: Record<Hex, Hex> = { "0x1": hexUtf8("titlo"), "0x2": a.id, "0x3": hexUtf8(`return:${reason}`.slice(0, 64)) };
-      const s = await this.fiber.sendPayment({ target_pubkey: a.buyerPubkey, amount: `0x${amount.toString(16)}`, keysend: true, custom_records: records, timeout: "0x3c", max_fee_amount: `0x${MAX_FEE.toString(16)}` });
-      let p = s;
-      for (let i = 0; i < 60 && (p.status === "Created" || p.status === "Inflight"); i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        p = await this.fiber.getPayment(s.payment_hash);
-      }
-      a.refunds.push({ kind: "keysend", paymentHash: s.payment_hash as Hex32, amount: amount.toString(), reason: `return:${reason}`, status: p.status, at: now(), customRecords: records });
-      ret.refundPaymentHash = s.payment_hash as Hex32;
+      const k = await this.keysendToBuyer(a, amount, `return:${reason}`);
+      a.refunds.push({ kind: "keysend", paymentHash: k.paymentHash, amount: amount.toString(), reason: `return:${reason}`, status: k.status, at: now(), customRecords: k.records });
+      ret.refundPaymentHash = k.paymentHash;
       ret.refundAmount = amount.toString();
-      ret.status = p.status === "Success" ? "refunded" : `refund_${p.status.toLowerCase()}`;
+      ret.status = k.status === "Success" ? "refunded" : `refund_${k.status.toLowerCase()}`;
     }
     a.returns.push(ret);
     await this.store.save();
+    this.emit("return.requested", a, { return_id: ret.id, reason, refund_amount: ret.refundAmount, holds_cancelled: cancelled.length, status: ret.status });
     const w = await this.chainWrite("return", {
       agreement_id: a.id, return_id: ret.id, reason, refund_amount: ret.refundAmount, refund_payment_hash: ret.refundPaymentHash ?? null,
       holds_cancelled: cancelled.length, at: ret.requestedAt,
@@ -402,6 +409,65 @@ export class TitloService {
     ret.txHash = w.txHash;
     await this.store.save();
     return ret;
+  }
+
+  /** Keysend to the buyer's registered Fiber node with Titlo custom_records; waits up to 60 s for a final status. */
+  private async keysendToBuyer(a: AgreementRec, amount: bigint, tag: string) {
+    if (!a.buyerPubkey) throw new ApiError("invalid_input", "buyer Fiber node not registered yet (POST /agreements/{id}/node)");
+    const records: Record<Hex, Hex> = { "0x1": hexUtf8("titlo"), "0x2": a.id, "0x3": hexUtf8(tag.slice(0, 64)) };
+    const s = await this.fiber.sendPayment({ target_pubkey: a.buyerPubkey, amount: `0x${amount.toString(16)}`, keysend: true, custom_records: records, timeout: "0x3c", max_fee_amount: `0x${MAX_FEE.toString(16)}` });
+    let p = s;
+    for (let i = 0; i < 60 && (p.status === "Created" || p.status === "Inflight"); i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      p = await this.fiber.getPayment(s.payment_hash);
+    }
+    return { paymentHash: s.payment_hash as Hex32, status: p.status as string, records };
+  }
+
+  /** Lender rebate to the buyer by keysend (caps + audit are applied by the caller, see audit.ts). */
+  async sendRebate(id: string, amount: bigint, reason: string) {
+    const a = this.must(id);
+    if (amount <= 0n) throw new ApiError("invalid_input", "amount must be > 0");
+    const k = await this.keysendToBuyer(a, amount, `rebate:${reason}`);
+    const rec = { kind: "rebate" as const, paymentHash: k.paymentHash, amount: amount.toString(), reason: `rebate:${reason}`, status: k.status, at: now(), customRecords: k.records };
+    a.refunds.push(rec);
+    await this.store.save();
+    if (k.status !== "Success") throw new ApiError("fiber_error", `rebate payment ${k.status}`, { payment_hash: k.paymentHash });
+    return { agreement_id: a.id, amount: rec.amount, payment_hash: k.paymentHash, status: k.status, reason };
+  }
+
+  /** Expected 1 unit per day from acceptance (or creation), net of grace days. */
+  arrearsOf(a: AgreementRec, at = Date.now()) {
+    const start = Date.parse(a.acceptance?.at ?? a.createdAt);
+    const days = Math.max(0, Math.floor((at - start) / 86_400_000) + 1);
+    const grace = (a.grace ?? []).reduce((s, g) => s + g.days, 0);
+    const due = Math.min(a.n, Math.max(0, days - grace));
+    const units = Math.max(0, due - a.chain.last);
+    return { units_due: due, units_paid: a.chain.last, arrears_units: units, arrears_amount: (BigInt(units) * BigInt(a.unitPrice)).toString(), since: new Date(start).toISOString(), grace_days: grace };
+  }
+  listArrears(minUnits = 1) {
+    return this.store.all()
+      .filter((a) => a.chain.last < a.n)
+      .map((a) => ({ agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, buyer_address: a.buyerAddress ?? null, ...this.arrearsOf(a) }))
+      .filter((x) => x.arrears_units >= minUnits)
+      .sort((x, y) => y.arrears_units - x.arrears_units);
+  }
+
+  /** Investor/portfolio export with proofs: every receipt is checkable via POST /verify/chain or /verify. */
+  portfolio() {
+    const rows = this.store.all().map((a) => {
+      const st = this.status(a.id);
+      return {
+        agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, created_at: a.createdAt, accepted: !!a.acceptance,
+        n: a.n, unit_price: a.unitPrice, hp_price: a.hpPrice, deposit: a.deposit, units_paid: st.units_paid, total_paid: st.total_paid,
+        remaining: st.remaining, protected: st.protected, completed: a.chain.last >= a.n, arrears_units: this.arrearsOf(a).arrears_units,
+        x0: a.x0, agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
+        title_spore: a.onchain.title?.sporeId ?? null, title_release_tx: a.onchain.title?.releaseTx ?? null,
+        latest_receipt: a.receipts.length ? (() => { const r = a.receipts.reduce((m, x) => (x.j > m.j ? x : m)); return { j: r.j, link: r.link }; })() : null,
+      };
+    });
+    return { generated_at: now(), network: "testnet", currency: "CKB (testnet) shannons", count: rows.length,
+      verify: "POST /api/v1/verify/chain {agreement_tx, link, j} checks latest_receipt against x0 on CKB testnet", agreements: rows };
   }
 
   async recordTender(id: string, amount: bigint, method: string, note?: string) {
@@ -415,6 +481,7 @@ export class TitloService {
     const w = await this.chainWrite("tender", { agreement_id: a.id, tender_id: t.id, amount: t.amount, method, at, record_hash: recordHash });
     t.txHash = w.txHash;
     await this.store.save();
+    this.emit("tender.recorded", a, { tender_id: t.id, amount: t.amount, method, tx: w.txHash });
     return { ...t, canonical: body, explorer: w.explorer };
   }
 
@@ -506,6 +573,7 @@ export class TitloService {
     const w = await this.chainWrite("protected", { agreement_id: a.id, j, x_j: await linkAt(this.seed(a), a.id, a.n, j), threshold: `${a.threshold.num}/${a.threshold.den}` });
     a.onchain.protectedTx = w.txHash;
     await this.store.save();
+    this.emit("protected.reached", a, { j, threshold: `${a.threshold.num}/${a.threshold.den}`, protected_tx: w.txHash });
   }
 
   onchain(id: string) {
@@ -563,6 +631,8 @@ export class TitloService {
       const link = await linkAt(this.seed(a), a.id, a.n, inv.preimageIndex);
       a.receipts.push({ j: inv.preimageIndex, link, paymentHash: inv.paymentHash, units: inv.units, amount: inv.amount, paidAt: now() });
       this.close(inv, "Paid", "paid");
+      this.emit("payment.received", a, { j: inv.preimageIndex, units: inv.units, amount: inv.amount, payment_hash: inv.paymentHash, kind: inv.kind, units_paid: a.chain.last });
+      if (inv.kind === "hold") this.emit("hold.settled", a, { day: inv.preimageIndex, payment_hash: inv.paymentHash, amount: inv.amount });
     } else if (status === "Received") {
       inv.state = "Received";
     } else {
