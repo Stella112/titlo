@@ -1,0 +1,110 @@
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import { z } from "zod";
+import { verifyLink } from "@titlo/core";
+import { ApiError, toEnvelope } from "./errors.js";
+import type { TitloService } from "./service.js";
+
+const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "0x-prefixed 32-byte hex").transform((s) => s.toLowerCase() as `0x${string}`);
+const amount = z.union([z.string().regex(/^[0-9]+$/), z.number().int().nonnegative()]).transform((v) => BigInt(v));
+const pubkey = z.string().regex(/^0[23][0-9a-fA-F]{64}$/, "33-byte compressed secp256k1 pubkey hex (no 0x)");
+
+export const schemas = {
+  createAgreement: z.object({
+    asset_type: z.enum(["bike", "car", "solar", "phone"]),
+    asset_description: z.string().min(1).max(200),
+    n: z.number().int().min(1).max(2000),
+    unit_price: amount,
+    cash_price: amount,
+    hp_price: amount,
+    deposit: amount,
+    buyer_pubkey: pubkey,
+  }),
+  invoice: z.object({ units: z.number().int().min(1).max(2000).default(1), kind: z.enum(["normal", "hold"]).default("normal"), hold_seconds: z.number().int().min(60).max(14 * 86400).optional() }),
+  ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) }),
+  tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
+  verify: z.object({ agreement_id: hex32, link: hex32, j: z.number().int().min(0) }),
+  holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
+  idParam: z.object({ id: hex32 }),
+};
+
+type Role = "public" | "buyer" | "lender";
+
+export function buildServer(svc: TitloService, tokens: { lender: string; buyer: string }) {
+  const app = Fastify({ logger: { level: "info", redact: ["req.headers.authorization"] } });
+
+  const auth = (role: Role) => async (req: FastifyRequest) => {
+    if (role === "public") return;
+    const h = req.headers.authorization ?? "";
+    const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
+    const ok = role === "lender" ? tok === tokens.lender : tok === tokens.buyer || tok === tokens.lender;
+    if (!ok) throw new ApiError("not_authorised", `${role} bearer token required`);
+  };
+  const parse = <T extends z.ZodTypeAny>(s: T, v: unknown): z.infer<T> => {
+    const r = s.safeParse(v ?? {});
+    if (!r.success) throw new ApiError("invalid_input", "request validation failed", r.error.issues);
+    return r.data;
+  };
+
+  app.setErrorHandler((err, _req, reply: FastifyReply) => {
+    const { status, body } = toEnvelope(err);
+    if (status >= 500) app.log.error(err);
+    reply.status(status).send(body);
+  });
+  app.setNotFoundHandler((_req, reply) => reply.status(404).send({ error: { code: "not_found", message: "route not found" } }));
+
+  const P = "/api/v1";
+  app.get("/healthz", async () => ({ ok: true, network: "testnet" }));
+
+  app.post(`${P}/agreements`, { preHandler: auth("lender") }, async (req, reply) => {
+    const b = parse(schemas.createAgreement, req.body);
+    const a = await svc.createAgreement({
+      assetType: b.asset_type, assetDescription: b.asset_description, n: b.n, unitPrice: b.unit_price,
+      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey,
+    });
+    reply.status(201);
+    return svc.publicView(a);
+  });
+
+  app.get(`${P}/agreements/:id`, { preHandler: auth("public") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const st = svc.status(id); // throws not_found
+    return { ...svc.publicViewById(id), status: st };
+  });
+  app.get(`${P}/agreements/:id/status`, { preHandler: auth("public") }, async (req) => svc.status(parse(schemas.idParam, req.params).id));
+  app.get(`${P}/agreements/:id/receipts`, { preHandler: auth("public") }, async (req) => ({ receipts: svc.receipts(parse(schemas.idParam, req.params).id) }));
+
+  app.post(`${P}/agreements/:id/invoices`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = parse(schemas.invoice, req.body);
+    reply.status(201);
+    return svc.requestInvoice(id, b.units, b.kind, b.hold_seconds);
+  });
+  app.post(`${P}/agreements/:id/holds/:day/settle`, { preHandler: auth("lender") }, async (req) => {
+    const { id, day } = parse(schemas.holdParams, req.params);
+    return svc.settleHold(id, day);
+  });
+  app.post(`${P}/agreements/:id/holds/:day/cancel`, { preHandler: auth("lender") }, async (req) => {
+    const { id, day } = parse(schemas.holdParams, req.params);
+    return svc.cancelHold(id, day);
+  });
+  app.post(`${P}/agreements/:id/returns`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = parse(schemas.ret, req.body);
+    reply.status(201);
+    return svc.requestReturn(id, b.reason, b.refund_units);
+  });
+  app.post(`${P}/agreements/:id/tender`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = parse(schemas.tender, req.body);
+    reply.status(201);
+    return svc.recordTender(id, b.amount, b.method, b.note);
+  });
+  app.post(`${P}/verify`, { preHandler: auth("public") }, async (req) => {
+    const b = parse(schemas.verify, req.body);
+    const a = svc.publicViewById(b.agreement_id);
+    const valid = await verifyLink(b.link, b.j, a.x0, { n: a.n });
+    return { agreement_id: a.id, j: b.j, valid, units_proven: valid ? b.j : 0, x0: a.x0, network: "testnet" };
+  });
+
+  return app;
+}

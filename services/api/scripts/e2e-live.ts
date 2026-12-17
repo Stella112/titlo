@@ -1,0 +1,107 @@
+/**
+ * Phase 3 gate: API end-to-end against live testnet nodes.
+ * buyer-test node (127.0.0.1:8247) plays the buyer's wallet; the API drives the lender node.
+ * Env: API_URL, API_BEARER_LENDER, API_BEARER_BUYER, BUYER_RPC_URL.
+ */
+import { FiberClient, channelStateName } from "@titlo/fiber";
+
+const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1";
+const L = process.env.API_BEARER_LENDER!;
+const B = process.env.API_BEARER_BUYER!;
+const buyer = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247");
+const CKB = 100_000_000n;
+const t = () => new Date().toISOString().slice(11, 19);
+const log = (...a: unknown[]) => console.log(t(), ...a);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (label: string, ok: boolean, extra = "") => { if (!ok) failures++; log(`${ok ? "PASS" : "FAIL"} ${label}${extra ? " " + extra : ""}`); };
+
+async function api(method: string, path: string, token?: string, body?: unknown) {
+  const r = await fetch(API + path, {
+    method,
+    headers: { ...(body ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${JSON.stringify(j)}`);
+  return j as any;
+}
+async function until<T>(label: string, fn: () => Promise<T | null | undefined | false>, ms = 120_000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) { const v = await fn(); if (v) return v as T; if (Date.now() - t0 > ms) throw new Error(`timeout: ${label}`); await sleep(1500); }
+}
+async function buyerBalance(hubPubkey: string) {
+  const { channels } = await buyer.listChannels({ pubkey: hubPubkey });
+  const c = channels.find((x) => channelStateName(x.state) === "ChannelReady")!;
+  return { local: BigInt(c.local_balance), offered: BigInt(c.offered_tlc_balance) };
+}
+async function pay(invoice: string) {
+  return buyer.sendPayment({ invoice, timeout: "0x78", max_fee_amount: `0x${(CKB / 10n).toString(16)}` });
+}
+
+const me = await buyer.nodeInfo();
+const hubPubkey = (await buyer.listChannels({})).channels.find((c) => channelStateName(c.state) === "ChannelReady")!.pubkey;
+
+// 0. unauthorised + validation errors use the envelope
+{
+  const r = await fetch(API + "/agreements", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const j: any = await r.json();
+  check("auth: POST /agreements without lender token -> 401 not_authorised", r.status === 401 && j.error?.code === "not_authorised");
+}
+
+// 1. lender creates agreement: N=10 units of 1 CKB, deposit 2 CKB, HP price 12 CKB
+const ag = await api("POST", "/agreements", L, {
+  asset_type: "bike", asset_description: "Test e-bike (testnet demo)", n: 10,
+  unit_price: String(CKB), cash_price: String(10n * CKB), hp_price: String(12n * CKB), deposit: String(2n * CKB),
+  buyer_pubkey: me.pubkey,
+});
+check("agreement created, seed not exposed", !!ag.id && !("seedEnc" in ag), `id=${ag.id} x0=${ag.x0}`);
+
+// 2. pay 3 units
+const inv3 = await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 3 });
+log(`invoice 3 units amount=${inv3.amount} payment_hash=${inv3.payment_hash} link_index=${inv3.link_index}`);
+const p3 = await pay(inv3.invoice);
+const done3 = await until("payment success", async () => { const p = await buyer.getPayment(p3.payment_hash); return p.status === "Success" ? p : p.status === "Failed" ? (() => { throw new Error(p.failed_error ?? "failed"); })() : null; });
+const st3 = await until("api sees 3 units", async () => { const s = await api("GET", `/agreements/${ag.id}/status`); return s.units_paid === 3 ? s : null; });
+check("3 units paid via Fiber, API status units_paid=3", st3.units_paid === 3, `buyer_preimage=${done3.payment_preimage} total_paid=${st3.total_paid}`);
+const v = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 3 });
+const vBad = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 2 });
+check("buyer's preimage verifies against x0 as j=3; tampered index j=2 rejected", v.valid === true && vBad.valid === false);
+
+// 3. hold -> lender cancels -> buyer refunded automatically
+const before = await buyerBalance(hubPubkey);
+const hold = await api("POST", `/agreements/${ag.id}/invoices`, B, { kind: "hold", hold_seconds: 3600 });
+log(`hold day=${hold.link_index} payment_hash=${hold.payment_hash} deadline=${hold.hold_deadline}`);
+const ph = await pay(hold.invoice);
+await until("hold received", async () => { const s = await api("GET", `/agreements/${ag.id}/status`); return s.holds_pending.length === 1 ? s : null; });
+let blocked = "";
+try { await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 1 }); } catch (e) { blocked = (e as Error).message; }
+check("new invoice blocked while hold pending (hold_pending)", blocked.includes("hold_pending"));
+const c = await api("POST", `/agreements/${ag.id}/holds/${hold.link_index}/cancel`, L);
+const failed = await until("buyer payment failed", async () => { const p = await buyer.getPayment(ph.payment_hash); return p.status === "Failed" ? p : null; });
+const after = await until("buyer balance restored", async () => { const b = await buyerBalance(hubPubkey); return b.offered === 0n ? b : null; });
+const st4 = await api("GET", `/agreements/${ag.id}/status`);
+check("hold cancelled via API -> buyer payment Failed and balance restored",
+  c.state === "Cancelled" && failed.status === "Failed" && after.local === before.local,
+  `(${failed.failed_error}) buyer local before=${before.local} after=${after.local}`);
+check("burnt hash forces min_units_next_invoice=2", st4.min_units_next_invoice === 2 && st4.units_paid === 3);
+
+// 4. faulty-product return refunds 1 unit by keysend lender -> buyer
+const b0 = (await buyerBalance(hubPubkey)).local;
+const ret = await api("POST", `/agreements/${ag.id}/returns`, B, { reason: "faulty_product", refund_units: 1 });
+const b1 = await until("buyer balance up", async () => { const b = (await buyerBalance(hubPubkey)).local; return b > b0 ? b : null; });
+check("return processed: keysend refund reached buyer", ret.status === "refunded" && b1 - b0 === CKB,
+  `refund_payment_hash=${ret.refundPaymentHash} amount=${ret.refundAmount} buyer +${b1 - b0}`);
+let over = "";
+try { await api("POST", `/agreements/${ag.id}/returns`, B, { reason: "faulty_product", refund_units: 9 }); } catch (e) { over = (e as Error).message; }
+check("refund larger than paid is refused (limit_exceeded)", over.includes("limit_exceeded"));
+
+// 5. tender recorded
+const tender = await api("POST", `/agreements/${ag.id}/tender`, B, { amount: String(CKB), method: "cash", note: "Lender agent refused cash instalment at shop (test)" });
+const full = await api("GET", `/agreements/${ag.id}`);
+check("tender recorded and readable", full.tenders.length === 1 && full.tenders[0].recordHash === tender.recordHash, `tender_id=${tender.id} record_hash=${tender.recordHash}`);
+
+const fin = await api("GET", `/agreements/${ag.id}/status`);
+log("FINAL STATUS", JSON.stringify(fin));
+log(failures === 0 ? "E2E RESULT: PASS" : `E2E RESULT: FAIL (${failures})`);
+process.exit(failures === 0 ? 0 : 1);

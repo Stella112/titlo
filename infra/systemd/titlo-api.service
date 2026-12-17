@@ -1,0 +1,19 @@
+[Unit]
+Description=Titlo REST API (testnet)
+After=network-online.target titlo-fnn@lender.service
+Wants=titlo-fnn@lender.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/titlo/app/services/api
+# LENDER_STORE_KEY, API_BEARER_LENDER, API_BEARER_BUYER: only in this file (mode 600)
+EnvironmentFile=/opt/titlo/secrets/api.env
+Environment=NODE_ENV=production API_HOST=127.0.0.1 API_PORT=8840 LENDER_RPC_URL=http://127.0.0.1:8237 API_DATA_FILE=/opt/titlo/data/api-store.json
+ExecStart=/opt/titlo/app/services/api/node_modules/.bin/tsx src/main.ts
+Restart=on-failure
+RestartSec=3
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

@@ -263,3 +263,59 @@ Tests  30 passed (30)
 
 ### Gate result
 vitest is green, 30/30, including the tamper tests. **Phase 2a: PASS.** Phase 2b (s.6 / s.9 / s.9(2) statements) is open, waiting on the product doc or the rule text.
+
+---
+
+## Phase 3: `services/api` invoices, holds, refunds, returns, tender (MUST)
+
+Started 2026-12-17 ~16:25 UTC with Maris's go-ahead. Statements (Phase 2b) are deferred until the product doc arrives.
+
+### Plan
+- **`packages/fiber`:** a typed JSON-RPC client. It only uses methods and fields from the Phase 0 table (`node_info`, `new_invoice`, `get_invoice`, `cancel_invoice`, `settle_invoice`, `send_payment`, `get_payment`, `list_channels`).
+- **`services/api`:** Fastify plus zod, run with `tsx`. It runs on the VPS, next to the nodes, using the lender RPC at 127.0.0.1:8237.
+  - **Store:** a JSON file written atomically (tmp + rename). Each agreement's seed is encrypted with AES-256-GCM using `LENDER_STORE_KEY` and is never returned or logged (§1.5).
+  - **Agreement:** a random 32-byte `agreement_id`, N, unit price, cash/HP price, deposit, asset type, threshold (½, or ⅗ for vehicles, per §3), and the buyer's Fiber pubkey (for refunds). `x_0` is computed with `@titlo/core`.
+  - **Invoices:** the chain ledger from `@titlo/core`. **Only one open invoice per agreement:** a new request cancels the previous `Open` one, so two unpaid invoices can't race and leave one stale.
+  - **Holds:** the payment hash is `x_last`, with a deadline. The lender settles (`/holds/{day}/settle`, where day = link index j) or cancels (`/holds/{day}/cancel`). A **tracker** polls `get_invoice` every 2 s. It applies payments, records receipts, and **cancels Received holds whose deadline has passed** (Correction 6).
+  - **Returns:** cancel any held payments (automatic refund). Refund already-settled units with a lender → buyer **keysend** carrying `custom_records` (agreement id, reason). The refund is capped at the amount paid. Refund details are kept by the API, because the receiver can't read the records (Correction 5).
+  - **Tender:** records a refused or attempted payment (amount, method, note, timestamp, record hash). It goes on-chain in Phase 4.
+  - **Status:** units paid, amount paid (deposit + units × price), remaining, and `protected` when paid ≥ threshold × HP price. **UNVERIFIED:** whether the deposit counts toward the threshold. Pending the product doc.
+  - **Auth:** bearer tokens `API_BEARER_LENDER` and `API_BEARER_BUYER` from `.env`. Errors use `{ "error": { code, message, details } }` with codes `invoice_exists`, `hold_expired`, `not_authorised`, `limit_exceeded`, `invalid_input`, `not_found`.
+- **Gate (`services/api/scripts/e2e-live.ts`, against the live nodes; buyer-test plays the buyer wallet):**
+  1. Create an agreement.
+  2. Request a 3-unit invoice; buyer-test pays it; status shows `units_paid=3`; the buyer's preimage verifies against `x_0`.
+  3. Request a hold; buyer-test pays; status `Received`; lender cancels it through the API; the buyer's payment is `Failed` and refunded; `min_units` becomes 2.
+  4. Request a return; a 1-unit keysend refund reaches buyer-test.
+  5. Record a tender, then read it back.
+
+### Deploy
+- **Code** goes to `/opt/titlo/app` (tarball of the workspace) and is installed with `pnpm install --frozen-lockfile`. The service is `titlo-api.service` (systemd, `MemoryMax=300M`), listening on **127.0.0.1:8840** only. It uses 78 MB.
+- **First start failed** with `status=203/EXEC`: `tsx` lives in `services/api/node_modules/.bin` under pnpm workspaces. The fix was the `ExecStart` path.
+- **Secrets:** `/opt/titlo/secrets/api.env` (mode 600) holds `LENDER_STORE_KEY` and the two bearer tokens, generated on the VPS with `openssl rand` and never printed.
+- **Store:** `/opt/titlo/data/api-store.json` (mode 600, directory 700) contains only `seedEnc` (AES-256-GCM, 80 bytes base64) and no plaintext seed. Checks after the run: `GET /agreements/{id}` contains `seedEnc` 0 times, and the journal contains `Bearer` tokens 0 times (Fastify logger redacts `authorization`).
+
+### Gate run: `services/api/scripts/e2e-live.ts` (live testnet; buyer-test node is the buyer wallet)
+```
+$ tsx scripts/e2e-live.ts
+15:22:54 PASS auth: POST /agreements without lender token -> 401 not_authorised
+15:22:54 PASS agreement created, seed not exposed id=0x9d5caae08f873bdd3d6a171d3abd829dd533d8aa0bc09ebfe664603d8fd0ad0c x0=0xd9f04c58a618bcbb0eeb0717449f2568647bc8ce301f29da8889f18fe6431522
+15:22:54 invoice 3 units amount=300000000 payment_hash=0xdb06c2181ee2ab6abe78b8e5b8a8771ae84347f210592fb00875eb4a396e15f9 link_index=3
+15:22:57 PASS 3 units paid via Fiber, API status units_paid=3 buyer_preimage=0x90ad2498eac757c7e240a9ad5bee19467198a6ac1ad8a5756cae017ab963c9ce total_paid=500000000
+15:22:57 PASS buyer's preimage verifies against x0 as j=3; tampered index j=2 rejected
+15:22:57 hold day=4 payment_hash=0x90ad2498eac757c7e240a9ad5bee19467198a6ac1ad8a5756cae017ab963c9ce deadline=2026-12-17T16:22:57.429Z
+15:22:58 PASS new invoice blocked while hold pending (hold_pending)
+15:23:00 PASS hold cancelled via API -> buyer payment Failed and balance restored (InvoiceCancelled) buyer local before=88698700000 after=88698700000
+15:23:00 PASS burnt hash forces min_units_next_invoice=2
+15:23:01 PASS return processed: keysend refund reached buyer refund_payment_hash=0xc6df5a6e1787a775a51e99322e4b7f393998777bee3164b346aefbf3e94dc49c amount=100000000 buyer +100000000
+15:23:01 PASS refund larger than paid is refused (limit_exceeded)
+15:23:01 PASS tender recorded and readable tender_id=e1d5f8ff-1044-46b9-8185-11cbf55e740e record_hash=0x62e4337d82e57745854f1fc0ba6181df3d545bcb99b1de431240f2ba21ed4093
+15:23:01 FINAL STATUS {"agreement_id":"0x9d5c…ad0c","network":"testnet","units_paid":3,"units_total":10,"instalments_paid":"300000000","refunded":"100000000","deposit":"200000000","total_paid":"400000000","hp_price":"1200000000","remaining":"800000000","threshold":"1/2","protected":false,"min_units_next_invoice":2,"holds_pending":[],"completed":false}
+15:23:01 E2E RESULT: PASS
+exit=0
+```
+- **The chain works end to end.** The hold for day 4 used `payment_hash = x_3`, which is exactly the preimage the buyer got for unit 3 (`0x90ad…c9ce`).
+- **Every gate requirement is met:** 3 units paid, a hold cancelled and auto-refunded, a return processed with a keysend refund, and a tender recorded. Auth, validation, `hold_pending` and `limit_exceeded` errors use the §6.8 envelope.
+- **Not in this phase:** webhooks (Phase 11), grace, share, rebates, statements (Phase 2b) and on-chain records (Phase 4).
+
+### Gate result
+**Phase 3: PASS.**

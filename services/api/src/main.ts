@@ -1,0 +1,22 @@
+import { FiberClient } from "@titlo/fiber";
+import { loadConfig } from "./config.js";
+import { buildServer } from "./server.js";
+import { TitloService } from "./service.js";
+import { Store } from "./store.js";
+
+const cfg = loadConfig();
+const store = new Store(cfg.dataFile, cfg.storeKey);
+await store.load();
+const svc = new TitloService(store, new FiberClient(cfg.lenderRpcUrl));
+await svc.init();
+
+// Tracker: non-overlapping poll of open invoices + hold deadline enforcement.
+let running = false;
+setInterval(async () => {
+  if (running) return;
+  running = true;
+  try { await svc.tick(); } finally { running = false; }
+}, cfg.pollMs);
+
+const app = buildServer(svc, { lender: cfg.bearerLender, buyer: cfg.bearerBuyer });
+await app.listen({ port: cfg.port, host: cfg.host });

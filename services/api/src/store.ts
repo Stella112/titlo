@@ -1,0 +1,93 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import type { ChainState, Hex32 } from "@titlo/core";
+
+export type AssetType = "bike" | "car" | "solar" | "phone";
+export type InvoiceKind = "normal" | "hold";
+export type InvoiceState = "Open" | "Received" | "Paid" | "Cancelled" | "Expired";
+
+export interface InvoiceRec {
+  paymentHash: Hex32;
+  invoiceAddress: string;
+  kind: InvoiceKind;
+  units: number;
+  hashIndex: number;
+  preimageIndex: number;
+  amount: string; // shannons, decimal string
+  state: InvoiceState;
+  createdAt: string;
+  expiresAt: string;
+  holdDeadline?: string;
+  closedAt?: string;
+  closeReason?: string;
+}
+
+export interface ReceiptRec { j: number; link: Hex32; paymentHash: Hex32; units: number; amount: string; paidAt: string }
+export interface RefundRec { kind: "hold_cancel" | "keysend"; paymentHash: Hex32; amount: string; reason: string; status: string; at: string; customRecords?: Record<string, string> }
+export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string }
+export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32 }
+
+export interface AgreementRec {
+  id: Hex32;
+  createdAt: string;
+  assetType: AssetType;
+  assetDescription: string;
+  n: number;
+  unitPrice: string;
+  cashPrice: string;
+  hpPrice: string;
+  deposit: string;
+  threshold: { num: number; den: number };
+  buyerPubkey: string;
+  lenderPubkey: string;
+  x0: Hex32;
+  seedEnc: string; // base64(iv|tag|ciphertext), AES-256-GCM — never returned by the API
+  chain: ChainState;
+  invoices: InvoiceRec[];
+  receipts: ReceiptRec[];
+  refunds: RefundRec[];
+  returns: ReturnRec[];
+  tenders: TenderRec[];
+}
+
+interface Data { version: 1; agreements: Record<string, AgreementRec> }
+
+export class Store {
+  private data: Data = { version: 1, agreements: {} };
+  private writing: Promise<void> = Promise.resolve();
+  constructor(private readonly file: string, private readonly key: Buffer) {}
+
+  async load() {
+    try { this.data = JSON.parse(await readFile(this.file, "utf8")) as Data; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
+
+  /** Serialised atomic write (tmp + rename), mode 600. */
+  save(): Promise<void> {
+    this.writing = this.writing.then(async () => {
+      await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
+      const tmp = `${this.file}.tmp`;
+      await writeFile(tmp, JSON.stringify(this.data, null, 1), { mode: 0o600 });
+      await rename(tmp, this.file);
+    });
+    return this.writing;
+  }
+
+  get(id: string): AgreementRec | undefined { return this.data.agreements[id.toLowerCase()]; }
+  all(): AgreementRec[] { return Object.values(this.data.agreements); }
+  put(a: AgreementRec) { this.data.agreements[a.id] = a; }
+
+  encryptSeed(seed: Hex32): string {
+    const iv = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm", this.key, iv);
+    const ct = Buffer.concat([c.update(Buffer.from(seed.slice(2), "hex")), c.final()]);
+    return Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
+  }
+  decryptSeed(enc: string): Hex32 {
+    const b = Buffer.from(enc, "base64");
+    const d = createDecipheriv("aes-256-gcm", this.key, b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return ("0x" + Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("hex")) as Hex32;
+  }
+}

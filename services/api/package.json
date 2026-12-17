@@ -1,0 +1,22 @@
+{
+  "name": "@titlo/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "e2e:live": "tsx scripts/e2e-live.ts"
+  },
+  "dependencies": {
+    "@titlo/core": "workspace:*",
+    "@titlo/fiber": "workspace:*",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}
