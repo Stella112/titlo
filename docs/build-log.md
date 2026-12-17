@@ -138,3 +138,60 @@ Every RPC method and field in the plan has a README line ref above. Corrections 
   The probe was killed and its directory deleted.
 - **Runtime estimate:** 3 × fnn ≈ 180–250 MB, plus API, MCP and Next.js production servers ≈ 300–400 MB, for a total of about 0.6 GB out of the 2.0 GB available. **This fits.**
 - **Risk: builds.** `next build` can peak at 1–1.5 GB, and there is no swap, so the OOM killer could hit the other projects on this box. **Mitigation:** run builds on the workstation and ship the output to the VPS, or add a swapfile (a system change, needs Maris's OK). The Rust contract (Phase 8) is built and tested locally with `ckb-debugger`; rustc is not installed on the VPS.
+
+### Setup evidence (2026-12-17, beam VPS)
+- **Nodes:** `titlo-fnn@{hub,lender,buyer}` (systemd template `infra/systemd/titlo-fnn@.service`, `MemoryMax=400M`). Configs come from `infra/fnn/gen-config.sh` and `infra/fnn/setup-nodes.sh`. Every RPC and P2P listener is on 127.0.0.1:
+  ```
+  127.0.0.1:8227 127.0.0.1:8228 127.0.0.1:8237 127.0.0.1:8238 127.0.0.1:8247 127.0.0.1:8248
+  hub: active mem=23MB   lender: active mem=23MB   buyer: active mem=23MB
+  ```
+- **Chain:** `node_info.chain_hash = 0x10639e08…3f9606`, equal to `get_block_hash(0x0)` on `testnet.ckbapp.dev`, so the nodes are on testnet.
+- **Node identities:**
+
+  | Node | pubkey | CKB testnet funding address |
+  |---|---|---|
+  | hub | `02cdd4d4…24c1cb` | `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq2kxfqw95y4lach8xhru9cqdyw6q6xut0game4af` |
+  | lender | `02281b49…ccad2e` | `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdmxklay2qy8d03vdjhjpwvkeerz2tz5hgkjfdch` |
+  | buyer-test | `03a61c30…c2da4b` | `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqt6px6uwcekk9vqehpvpx3sqn6gvmj4n0qnufs0s` |
+
+  Addresses were derived with `ccc.Address.fromScript(default_funding_lock_script, new ccc.ClientPublicTestnet())` (`@ckb-ccc/core` 1.25.0; signatures read in `dist.commonjs/barrel-*.d.ts`).
+- **Faucet:** 10,000 CKB claimed per node at faucet.nervos.org. `infra/smoke/balances.sh` → `titlo-hub: 10000.0 CKB / titlo-lender: 10000.0 CKB / titlo-buyer: 10000.0 CKB`.
+- **Channels** (`infra/smoke/channels.mjs`, 1000 CKB opener funding, auto-accepted):
+  ```
+  15:00:07 hub->lender READY channel_id=0x1141f0f0…c34505 outpoint=0x683749651e8e2989bec076ab4efef9ad1220e7b96c0e38b60cb49bfc4ada920c00000000 local=90000000000
+  15:01:37 buyer->hub  READY channel_id=0x84da0e5b…5deecb outpoint=0xbd36456e595d82e72b8a2dcfac6a39e2ae243244b13768d20ba6088fdc6d8ac100000000 local=90000000000
+  ```
+  Funding txs: https://testnet.explorer.nervos.org/transaction/0x683749651e8e2989bec076ab4efef9ad1220e7b96c0e38b60cb49bfc4ada920c and https://testnet.explorer.nervos.org/transaction/0xbd36456e595d82e72b8a2dcfac6a39e2ae243244b13768d20ba6088fdc6d8ac1
+- **First attempt failed:** both channels were opened at once, and the hub's acceptor funding failed with `Failed to build CKB tx: balance capacity error: capacity not enough: need more capacity, value=100.0`. The hub's only cell (from the faucet) was locked in its own pending hub→lender funding tx. **Fix:** `channels.mjs` now opens channels one at a time.
+
+### Gate run: `infra/smoke/gates.mjs` (buyer-test → hub → lender, 1 CKB per payment; preimages are throwaway test values)
+```
+$ node infra/smoke/gates.mjs
+15:08:33 (a) payment_hash=0xd3cdc2185ad5c7a3e753e3e4d80bb4e1da1299b841d66129b4d774474a0b03f5 status=Success fee=100000 payer_preimage=0x58c89d10e266da498ef530c934e966c8162f84663b108bdd5e7a7ece5dda9d84 sha256(preimage)==payment_hash: true invoice=Paid
+15:08:35 (b) hold Received; buyer local_balance before=89399400000 during=89399400000 offered_tlc=100100000
+15:08:37 (b) payment_hash=0x7941580ad0438327b6331de965fe122eb1054e1c4b59ef24ad58cb310ed5e40a cancel_invoice status=Cancelled payment=Failed (InvoiceCancelled) buyer local_balance after=89399400000 refunded=true
+15:08:41 (c) payment_hash=0x0a19354632876ebcbc8be4625d97cf1cc4d8923f75457b276700240ce6ae378c settle_invoice ok; payment=Success payer_preimage==secret: true invoice=Paid
+15:08:43 (d) keysend payment_hash=0x0a5b78c67e63aa8d39714778a5a16683aabd7b02b36b7011995156f7250f0c6d status=Success sender custom_records={"0x1":"0x7469746c6f","0x2":"0x726566756e643a676174652d64"} lender local_balance +100000000
+15:08:49 (e) x_0=0x6e60cf550527fa32bd60f640d5e06cd352d53ba3f24068d69bc37da6795b14a1 hold(hash=x_0) cancelled; reuse hash x_0 -> rejected: invoice already exists; invoice(preimage=x_2) payment_hash=0x83262d537e9ea3e0151541bd85f6a635a0476f7bdb43727b848b3afb10319002 ==x_1: true payer_preimage=0x234db56922ff5e41a61564cdf7c841655fb2b7d49ad8f477fcd740e412eb3b80 sha256^2(preimage)==x_0: true
+15:08:51 (f) hold Received; invoice expiry=30 s; held TLC expiry=2026-12-23T03:08:49.236Z; waiting 30 s expiry + 2 x 60 s CheckChannels sweeps...
+15:11:33 (f) payment_hash=0x4cf1021a0dc391b0e2530999386168d484a24c88a12272133af5fc1970a83d22 after 160 s (> invoice expiry): still held=true; backend cancel_invoice -> Cancelled; payment=Failed (InvoiceCancelled)
+15:11:33 RESULTS {"a":true,"b":true,"c":true,"d":true,"e":true,"f":true}
+exit=0
+```
+- **(a)** ✅ The sha256 chain-style invoice was paid. The payer's `payment_preimage` from the payment record hashes to `payment_hash`. Routing fee was 0.001 CKB.
+- **(b)** ✅ Hold → `Received` → `cancel_invoice` → payer `Failed (InvoiceCancelled)`. The buyer's balance went back exactly to its pre-payment value, so the refund was automatic. This also confirms Correction 2: `cancel_invoice` works on a `Received` hold.
+- **(c)** ✅ Hold → `settle_invoice` → payer `Success`, and the payer learned the lender's secret. Invoice status is `Paid`.
+- **(d)** ✅ Keysend with `custom_records` succeeded, and the lender's channel balance went up by exactly 1 CKB. See Correction 5 for why the records can't be read on the receiver.
+- **(e)** ✅ **The chain-hash hold design works.** A hold on `x_0 = SHA256(x_1)` was cancelled. Reusing `x_0` is rejected with `invoice already exists`. The next invoice reveals `x_2` (its hash is `x_1`, which was never stored) and is paid, and `SHA256²(x_2) == x_0`. **§6.1 stands as written; no switch to random hashes is needed.**
+- **(f)** ✅ **Hold-expiry behaviour recorded.** See Correction 6. The deadline is enforced by the backend.
+
+### Corrections found in Phase 1 (source wins)
+5. **Received keysend `custom_records` cannot be read through RPC.** The receiver validates them and stores them with `insert_payment_custom_records` (`fiber/channel.rs` L2160–2164), but no RPC method reads them back. `get_payment` shows them only on the sender's side. **Effect:** a buyer receiving a refund keysend can't read its metadata from their node. The refund reason and receipt must come from the Titlo API, keyed by `payment_hash`.
+6. **A `Received` hold ignores its invoice `expiry`.** `timeout_hold_tlc` (`fiber/network.rs`) returns early when the invoice status is `Received`: "we ignore the hold TLC timeout and only remove the TLC when it actually expires". So §4.1's "holds auto-cancel at min(invoice expiry, TLC expiry)" applies only to holds that were never fully received. Observed: with a 30 s expiry the hold was still held after 160 s. In an earlier run a held TLC had an expiry 14 days out (2026-12-31). **Effects:**
+   - The lender backend must call `cancel_invoice` at each hold's deadline. This is the `hold.expired` webhook path.
+   - Payers should cap TLC lifetime (`send_payment.tlc_expiry_limit` / `final_tlc_expiry_delta`, README L788ff) so a lender who disappears can't lock buyer funds for days.
+   - `settle_invoice` is still accepted after the invoice expiry, as long as the status is `Received`.
+7. **A node can't fund two channels at once from a single cell.** It's locked while its own funding tx is pending (see the setup evidence above). Channel opening and auto-accept on the hub must be sequenced, or the hub must hold several cells.
+
+### Gate result
+(a)–(e) pass on live testnet, and (f) records the hold-expiry behaviour. **Phase 1 gate: PASS.**

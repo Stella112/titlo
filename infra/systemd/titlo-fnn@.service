@@ -1,0 +1,20 @@
+[Unit]
+Description=Titlo Fiber node (fnn v0.10.1, testnet) - %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/titlo/nodes/%i
+# FIBER_SECRET_KEY_PASSWORD lives only here (mode 600), never in the repo
+EnvironmentFile=/opt/titlo/secrets/fnn.env
+Environment=RUST_LOG=info
+ExecStart=/opt/titlo/bin/fnn -c /opt/titlo/nodes/%i/config.yml -d /opt/titlo/nodes/%i
+Restart=on-failure
+RestartSec=5
+# Shared VPS: cap each node so it can never starve the other projects
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target
