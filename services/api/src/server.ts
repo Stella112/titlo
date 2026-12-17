@@ -28,6 +28,7 @@ export const schemas = {
   ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) }),
   tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
   verify: z.object({ agreement_id: hex32, link: hex32, j: z.number().int().min(0) }),
+  release: z.object({ link: hex32.optional() }),
   verifyChain: z.object({ agreement_tx: hex32, link: hex32, j: z.number().int().min(0), anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(), protected_tx: hex32.optional() }),
   holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
   idParam: z.object({ id: hex32 }),
@@ -100,6 +101,11 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
   });
   app.get(`${P}/agreements/:id/statement`, { preHandler: auth("public") }, async (req) => svc.statement(parse(schemas.idParam, req.params).id));
   app.post(`${P}/agreements/:id/share`, { preHandler: auth("buyer") }, async (req) => svc.share(parse(schemas.idParam, req.params).id));
+  // Public: the chain (titlo-lock) only accepts the true x_N and only pays out to the buyer's lock.
+  app.post(`${P}/agreements/:id/release`, { preHandler: auth("public") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    return svc.releaseTitle(id, parse(schemas.release, req.body).link);
+  });
   app.get(`${P}/hub`, { preHandler: auth("public") }, async () => svc.hubInfo());
 
   app.get(`${P}/agreements/:id`, { preHandler: auth("public") }, async (req) => {

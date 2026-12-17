@@ -1,5 +1,6 @@
 "use client";
 import { use, useEffect, useRef, useState } from "react";
+import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
 import { hex, isReady, startBrowserNode, type FiberNode } from "@/lib/fiber";
@@ -243,6 +244,8 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         </div>
       )}
       {err && <p className="badge bad">{err}</p>}
+
+      <TitleCard id={id} />
 
       {paid.length > 0 && (
         <>

@@ -4,12 +4,16 @@ import {
   planHold, planInvoice, priceFor, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { acceptanceMessage, ccc, readRecord, signDayPass, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { acceptanceMessage, ccc, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { verifyLink } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 
 const now = () => new Date().toISOString();
+/** Title custody (Phase 8): deposit cell holds max(deposit, this) so it covers its own occupied capacity (153 CKB). */
+const MIN_DEPOSIT_CELL = 160n * 100_000_000n;
+/** Lender reclaim path (c) opens ~30 days (259,200 blocks) after the cells were created. */
+const TITLE_TIMEOUT = relativeBlocks(259_200n);
 const hexUtf8 = (s: string) => ("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex;
 
 /** Normal invoices: pay within 10 min. Holds: 24 h final TLC delta (Correction 1/6). */
@@ -59,19 +63,74 @@ export class TitloService {
     this.lenderPubkey = info.pubkey;
   }
 
-  /** Serialise CKB writes from the single lender wallet (avoid double-spending the same input); retry once. */
-  private chainWrite<K extends RecordKind>(kind: K, body: BodyByKind[K]) {
+  /** titlo-lock code cell (Phase 8); title custody is off when unset. */
+  titleLock?: LockDeployment;
+
+  /** Serialise CKB txs from the single lender wallet (avoid double-spending the same input); retry once. */
+  private chainTask<T>(label: string, fn: () => Promise<T>): Promise<T> {
     const run = async () => {
-      try { return await writeRecord(this.ckb, kind, body); }
+      try { return await fn(); }
       catch (e) {
-        console.error(`ckb write ${kind} failed, retrying: ${(e as Error).message}`);
+        console.error(`ckb ${label} failed, retrying: ${(e as Error).message}`);
         await new Promise((r) => setTimeout(r, 8000));
-        return writeRecord(this.ckb, kind, body);
+        return fn();
       }
     };
     const p = this.ckbQueue.then(run, run);
     this.ckbQueue = p.catch(() => undefined);
     return p;
+  }
+  private chainWrite<K extends RecordKind>(kind: K, body: BodyByKind[K]) {
+    return this.chainTask(`write ${kind}`, () => writeRecord(this.ckb, kind, body));
+  }
+
+  private async titleLockScript(a: AgreementRec) {
+    const lender = (await this.ckb.getRecommendedAddressObj()).script;
+    const args = titloLockArgs({ x0: a.x0, n: a.n, buyerLockHash: a.buyerLockHash, lenderLockHash: lender.hash(), timeoutSince: TITLE_TIMEOUT });
+    return titloLockScript(this.titleLock!, args);
+  }
+
+  /** Mint the title Spore + deposit cell under titlo-lock once the buyer has accepted (CLAUDE.md 6.3). Idempotent. */
+  private async maybeMintTitle(a: AgreementRec) {
+    if (!this.titleLock || a.onchain.title || !a.buyerAddress || !a.onchain.agreementTx || (a.onchain.titleAttempts ?? 0) >= 3) return;
+    a.onchain.titleAttempts = (a.onchain.titleAttempts ?? 0) + 1;
+    await this.store.save();
+    const lock = await this.titleLockScript(a);
+    const deposit = BigInt(a.deposit) > MIN_DEPOSIT_CELL ? BigInt(a.deposit) : MIN_DEPOSIT_CELL;
+    try {
+      const m = await this.chainTask("mint title", () => mintTitle(this.ckb, { lock, depositShannons: deposit, content: {
+        titlo: "title", v: 1, network: "testnet", agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, n: a.n, agreement_tx: a.onchain.agreementTx,
+      } }));
+      a.onchain.title = { sporeId: m.sporeId, mintTx: m.txHash, depositOutPoint: { txHash: m.depositOutPoint.txHash, index: 0 }, depositShannons: deposit.toString(), lockArgs: lock.args };
+    } catch (e) { a.onchain.errors.push(`${now()} mint title: ${(e as Error).message.slice(0, 200)}`); }
+    await this.store.save();
+  }
+
+  /** Release title + deposit to the buyer with the final receipt x_N (path a). Anyone holding x_N may call it. */
+  async releaseTitle(id: string, link?: Hex32) {
+    const a = this.must(id);
+    const t = a.onchain.title;
+    if (!this.titleLock || !t) throw new ApiError("not_found", "no title held for this agreement");
+    if (t.releaseTx) return { release_tx: t.releaseTx, explorer: EXPLORER + t.releaseTx, already: true };
+    if (!a.buyerAddress) throw new ApiError("invalid_input", "buyer address unknown");
+    const to = (await ccc.Address.fromString(a.buyerAddress, this.ckb.client)).script;
+    const xN = link ?? (a.chain.last >= a.n ? await linkAt(this.seed(a), a.id, a.n, a.n) : undefined);
+    if (!xN) throw new ApiError("invalid_input", "final receipt x_N required (agreement not completed)");
+    // Check off-chain first so bad links never reach the chain (titlo-lock would reject them anyway).
+    if (link && !(await verifyLink(link, a.n, a.x0, { n: a.n }))) throw new ApiError("invalid_input", `not the final receipt: hashing it ${a.n} times does not give x0`);
+    let r: { txHash: string };
+    try { r = await this.chainTask("release title", () => releaseTitle(this.ckb.client, { deployment: this.titleLock!, sporeId: t.sporeId, depositOutPoint: t.depositOutPoint, link: xN, to })); }
+    catch (e) { throw new ApiError("invalid_input", "release rejected by CKB (titlo-lock): wrong receipt or already spent", { cause: (e as Error).message.slice(0, 300) }); }
+    t.releaseTx = r.txHash; t.releasedAt = now();
+    await this.store.save();
+    return { release_tx: r.txHash, explorer: EXPLORER + r.txHash, already: false };
+  }
+
+  private async maybeReleaseTitle(a: AgreementRec) {
+    const t = a.onchain.title;
+    if (!t || t.releaseTx || a.chain.last < a.n || (a.onchain.releaseAttempts ?? 0) >= 3) return;
+    a.onchain.releaseAttempts = (a.onchain.releaseAttempts ?? 0) + 1;
+    try { await this.releaseTitle(a.id); } catch (e) { a.onchain.errors.push(`${now()} release title: ${(e as Error).message.slice(0, 200)}`); await this.store.save(); }
   }
 
   private must(id: string): AgreementRec {
@@ -229,7 +288,7 @@ export class TitloService {
       min_units_next_invoice: next,
       holds_pending: a.invoices.filter((x) => x.kind === "hold" && x.state === "Received").map((x) => ({ day: x.preimageIndex, payment_hash: x.paymentHash, deadline: x.holdDeadline })),
       completed: a.chain.last === a.n,
-      onchain: { agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null, anchors: a.onchain.anchors.map((x) => ({ j: x.j, tx: x.txHash })) },
+      onchain: { agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null, anchors: a.onchain.anchors.map((x) => ({ j: x.j, tx: x.txHash })), title_spore: a.onchain.title?.sporeId ?? null, title_release_tx: a.onchain.title?.releaseTx ?? null },
     };
   }
 
@@ -453,6 +512,9 @@ export class TitloService {
     const a = this.must(id);
     return {
       agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
+      title: a.onchain.title ? { spore_id: a.onchain.title.sporeId, mint_tx: a.onchain.title.mintTx, deposit_shannons: a.onchain.title.depositShannons,
+        held_by: a.onchain.title.releaseTx ? "buyer" : "titlo-lock", release_tx: a.onchain.title.releaseTx ?? null, released_at: a.onchain.title.releasedAt ?? null,
+        lock_code_hash: this.titleLock?.codeHash ?? null, lock_code_tx: this.titleLock?.txHash ?? null } : null,
       anchors: a.onchain.anchors, tenders: a.tenders.map((t) => ({ id: t.id, tx: t.txHash ?? null })),
       returns: a.returns.map((r) => ({ id: r.id, tx: r.txHash ?? null })), explorer_base: "https://testnet.explorer.nervos.org/transaction/",
     };
@@ -522,6 +584,7 @@ export class TitloService {
   async tick() {
     for (const a of this.store.all()) {
       try { await this.maybeProtect(a); } catch (e) { console.error(`protect ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
+      try { await this.maybeMintTitle(a); await this.maybeReleaseTitle(a); } catch (e) { console.error(`title ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       for (const inv of a.invoices.filter((x) => x.state === "Open" || x.state === "Received")) {
         try {
           await this.refreshInvoice(a, inv);

@@ -20,3 +20,4 @@ secrets/
 vendor-src/
 # node data dirs
 nodes/
+contracts/titlo-lock/target/

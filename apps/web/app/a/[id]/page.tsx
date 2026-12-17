@@ -1,5 +1,6 @@
 "use client";
 import { use, useEffect, useState } from "react";
+import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, EXPLORER_TX, type Agreement } from "@/lib/api";
 import { prefetchFiber } from "@/lib/fiber";
 
@@ -57,6 +58,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
         <div className="row"><span>Protected after</span><span>{a.threshold.num}/{a.threshold.den} of the price paid</span></div>
       </div>
 
+      <TitleCard id={id} />
       <div className="card">
         <h2 style={{ marginTop: 0 }}>In plain words</h2>
         <p>You pay {ckb(a.unitPrice)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, you are <b>Protected</b> (Hire-Purchase Act s.9): the item cannot be taken back without a court order. When the last instalment is paid, the title passes to you.</p>

@@ -529,7 +529,7 @@ Started 2026-12-17 ~21:45 UTC with Maris's go-ahead. Phase 5's JoyID screen reco
 
 ## Phase 7: MCP server and REST docs (MUST)
 
-Started 2026-12-17 ~22:00 UTC with Maris's go-ahead.
+Started 2026-12-17 ~21:50 UTC with Maris's go-ahead.
 
 ### Plan
 - **SDK:** `@modelcontextprotocol/sdk` 1.32.2 (version verified in Phase 0). API read from `dist/esm/server/mcp.d.ts` and `streamableHttp.d.ts`: `McpServer.registerTool/registerResource/registerPrompt`, `ResourceTemplate`, `StreamableHTTPServerTransport` in **stateless** mode (`sessionIdGenerator: undefined`; one server and transport per request), and `StdioServerTransport`. A request's bearer token is passed on to tools as `extra.authInfo` (`req.auth`).
@@ -553,7 +553,7 @@ Started 2026-12-17 ~22:00 UTC with Maris's go-ahead.
 18. **Inspector CLI.** MCP Inspector 2.19.0's CLI flags were read from `clients/cli/build/index.js`: `--cli <url> --transport http --method … --tool-name … --tool-args-json …`, plus `--format json` and `-q`. With `--format json` the output is wrapped in `{"result": …}`.
 19. **Inspector exit codes.** For a tool result with `isError: true`, the Inspector CLI also prints `tool_is_error` to stderr and exits non-zero.
 
-### GATE: 2026-12-17 ~22:35 UTC: PASS
+### GATE: 2026-12-17 ~22:00 UTC: PASS (committed 22:06 UTC)
 
 **Setup:**
 - Client: MCP Inspector 2.19.0 CLI.
@@ -587,3 +587,77 @@ Started 2026-12-17 ~22:00 UTC with Maris's go-ahead.
 - AI tools: Phase 10.
 - Lender MCP tools and webhooks: Phase 11.
 - s.6 statutory format and the s.9(2) formula: waiting on the product doc.
+
+---
+
+## Phase 8: titlo-lock, title and deposit release (SHOULD)
+
+Started 2026-12-17 ~22:10 UTC with Maris's go-ahead. (Earlier "~UTC" estimates in this log were read from a UTC+1 clock; the commit times are authoritative.)
+
+### Plan and toolchain
+- **Rust:** 1.96 with the `riscv64imac-unknown-none-elf` target. `ckb-std` is pinned to 1.1.0 with features `allocator`, `ckb-types` and `dummy-atomic`, and no `libc`, so no C compiler or clang is needed (read from `build.rs`). `sha2` 0.11 has `default-features = false`.
+- **Build flags:** `-C target-feature=+zba,+zbb,+zbc,+zbs -C passes=lower-atomic`, from the cryptape/ckb-script-templates README section "Molecule uses bytes crates".
+- **ckb-debugger:** v1.1.2, the official `nervosnetwork/ckb-standalone-debugger` release for Windows. Its sha256 `1b03e2b6…b690` matches the published checksum file.
+- **Spore:** `@ckb-ccc/spore` 1.6.18 (depends on `@ckb-ccc/core` 1.25.0), read from `dist`:
+  - `createSpore({signer, data, to, tx})`, `findSpore`, `getSporeScriptInfo`.
+  - `assembleTransferSporeAction` and `injectCobuild` from `@ckb-ccc/spore/advanced`.
+  - The testnet Spore V2 script info has `cobuild: true`.
+
+### Corrections
+20. **No `-a` flag.** `-C target-feature=-a` alone fails, with LLVM reporting "Cannot select AtomicLoadAdd" in `bytes`. The templates' `passes=lower-atomic` works.
+21. **Empty witnesses.** An empty witness (`0x`) is not valid `WitnessArgs`. titlo-lock treats a missing or unparseable witness as co-sign mode, which is safe because that path still needs both the lender's and the buyer's lock inputs.
+22. **Deposit cell minimum.** A titlo-lock cell occupies 153 bytes, so it needs at least 153 CKB. The deposit cell therefore holds max(deposit, 160 CKB) of lender-funded testnet CKB.
+23. **Fee cap added.** Fiber routing nodes learn x_N when the final payment settles. Path (a) already forces every output to the buyer. A fee cap was added (outputs must keep at least group input − 1 CKB) so that nobody holding x_N can burn the deposit as a fee.
+
+### Script: `contracts/titlo-lock` (31,424 bytes)
+- **args** (112 bytes) = `x0 | n u64 LE | buyer_lock_hash | lender_lock_hash | timeout_since u64 LE`
+- **Path (a)**, witness `0x00‖x`: SHA256^n(x) == x0, every output is locked by the buyer's lock, and the fee is at most 1 CKB.
+- **Path (b)**, witness `0x01` or empty: inputs include both the lender's lock and the buyer's lock (co-sign).
+- **Path (c)**, witness `0x02`: a lender input is present, and every input in the group has since ≥ `timeout_since` (`ckb_std::since::Since` comparison).
+- `MAX_N` = 20000.
+- The binary is in `packages/ckb/assets/titlo-lock.bin` (sha256 `067af543b96e0e4d385fbdfee89620d73b24f0b33e9fec221159b3f6e4f0240a`). code_hash (data2) is `0x1b7a1e02230d1fa2e9707dc665feed686b553528c9435721a0b7f9832924e068`.
+
+### ckb-debugger results (`packages/ckb/scripts/lock-debugger-test.ts`): 18/18 PASS
+
+| case | exit | cycles |
+|---|---|---|
+| a: x_N releases title+deposit to buyer (N=30) | 0 | 128,321 |
+| a: change also to buyer | 0 | 129,877 |
+| a: fee = 1 CKB cap | 0 | 125,647 |
+| a tamper: x_{N-1} / random x | 12 | 120,781 |
+| a tamper: output to someone else / all to lender | 13 | 123,936 / 122,380 |
+| a tamper: deposit burnt as fee | 18 | 125,649 |
+| a tamper: witness too short | 11 | 19,104 |
+| b: lender + buyer co-sign (witness 0x01 / empty) | 0 | 25,515 / 23,616 |
+| b tamper: lender only | 14 | 24,550 |
+| c: lender after timeout (since == timeout) | 0 | 23,002 |
+| c tamper: since below timeout / no lender / no timeout configured | 15 / 14 / 16 | ~21K |
+| a: N=365 | 0 | 1,257,612 |
+| a: N=2000 | 0 | 6,782,277 |
+
+Cost is about 3.4K cycles per SHA-256 link. Even N=2000 is about 0.2% of the 3.5B-cycle block limit.
+
+### GATE: 2026-12-17 22:19–22:22 UTC: PASS (`packages/ckb/scripts/phase8-gate.ts`, on beam)
+- **titlo-lock code cell:** [`0x2171528a…d14d`](https://testnet.explorer.nervos.org/transaction/0x2171528a06b984c481d61b6547cf7c12f7ce411899213b1087768e635a80d14d) index 0. Recorded in `/opt/titlo/data/titlo-lock-deployment.json`.
+- **First run:** the mint failed with `TransactionFailedToResolve`. The API had spent the same lender change cell to write the agreement record. The gate now waits for that record and retries. The API itself serializes all lender txs (`chainTask`). That run's agreement `0xbcc27…` was left without a title.
+- **Agreement** `0xbda4af6c…7a20` (N=3).
+- **Mint:** title Spore `0xf7760a2a…8957` plus a 200 CKB deposit under titlo-lock, tx [`0xabd6735f…d1ec`](https://testnet.explorer.nervos.org/transaction/0xabd6735f0ac9ecfdd7cd2611962e28f12ed20bf7976f66b3a913d621fae7d1ec).
+- **Final payment:** the buyer-test node paid 3 units over Fiber (payment_hash `0xbcfd8920…d5a5`). Receipt x_3 = `0xe39152e2…2c19`.
+- **Rejected by the CKB testnet node:**
+  - Release with x_2 → `TransactionScriptError { source: Inputs[0].Lock, cause: ValidationFailure: … error code 12 }`.
+  - Release with x_3 to the lender's lock → `… error code 13`.
+- **Release with x_3:** [`0x7fe94881…e1b6`](https://testnet.explorer.nervos.org/transaction/0x7fe94881a7e2067bb1b131dc67330e35aed4747d083824d3098995a0a3abe1b6). The Spore is now under the buyer's lock (the buyer-test node's funding lock) and the deposit output of 199.999 CKB goes to the buyer.
+- **Spore V2:** it accepts the transfer with titlo-lock's WitnessArgs at index 0 and the cobuild `TransferSpore` action appended after the inputs' witnesses.
+- Output: `PHASE 8 GATE: PASS`.
+
+### Product flow (`services/api/scripts/e2e-title.ts`): 2026-12-17 22:26–22:29 UTC: PASS
+- **Mint:** after the buyer's signed acceptance, the API tracker minted the title and deposit by itself, through the serialized lender tx queue. Accepted 22:27:32 ([agreement tx](https://testnet.explorer.nervos.org/transaction/0xd87ddcabac7b0e79eaa61be7b3599425375219138d38c02ec55612cfc2348549)); minted 22:28:12, Spore `0x4129d034…b75f` ([mint](https://testnet.explorer.nervos.org/transaction/0x46eebc72b82bd6a5b30ffe6f2d41d263609ad34107e8a3a9e9a2ec4481242ae9)), deposit 160 CKB.
+- **Refused by `POST /agreements/{id}/release`:** a wrong receipt is refused off-chain first (400), and a release before completion is refused (400).
+- **Release:** after 2 Fiber instalments, the API released by itself at 22:29:12 ([release](https://testnet.explorer.nervos.org/transaction/0xc0533cc26fb4cd64807cca8e7d0256d64840c0d72b093c94daede537ac8c28d2)). The Spore (542 CKB) and the deposit (159.999 CKB) are on the buyer's lock.
+- **Test buyer:** a testnet secp256k1 key (the same `verifyMessage` path as JoyID), kept at `/opt/titlo/secrets/test-buyer-ckb.key` (mode 600).
+- **Web:** the contract page's "Title & deposit" card shows "Released to you" with the mint and release explorer links.
+- **Product behaviour:** the title is minted on acceptance (§6.3 "minted at signing") and released by the lender backend's tracker once units_paid = N. Anyone holding x_N can also release it via the public route; the chain only pays out to the buyer.
+
+### Not done
+- Path (c), the lender reclaim, is tested only in ckb-debugger, not on-chain; it needs a 30-day relative timelock.
+- Path (b), co-sign, is also tested in ckb-debugger only.

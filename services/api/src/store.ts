@@ -28,7 +28,11 @@ export interface RefundRec { kind: "hold_cancel" | "keysend"; paymentHash: Hex32
 export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string; txHash?: string }
 export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32; txHash?: string }
 export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: string; at: string }
-export interface OnchainRec { agreementTx?: string; protectedTx?: string; anchors: AnchorRec[]; errors: string[] }
+export interface TitleRec {
+  sporeId: string; mintTx: string; depositOutPoint: { txHash: string; index: number }; depositShannons: string;
+  lockArgs: string; releaseTx?: string; releasedAt?: string;
+}
+export interface OnchainRec { agreementTx?: string; protectedTx?: string; anchors: AnchorRec[]; errors: string[]; title?: TitleRec; titleAttempts?: number; releaseAttempts?: number }
 
 export interface AgreementRec {
   id: Hex32;

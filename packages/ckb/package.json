@@ -14,9 +14,11 @@
   },
   "dependencies": {
     "@ckb-ccc/core": "1.25.0",
+    "@ckb-ccc/spore": "1.6.18",
     "@titlo/core": "workspace:*"
   },
   "devDependencies": {
+    "@titlo/fiber": "workspace:*",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
