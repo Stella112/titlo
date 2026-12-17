@@ -710,3 +710,39 @@ Started 2026-12-17 ~22:38 UTC with Maris's go-ahead.
 
 ### Regression: Phase 3 `e2e-live` after Phase 11 (2026-12-17 22:51–22:53 UTC): PASS
 All checks pass, including the return refund, which now goes through the shared keysend helper. The refund reached the buyer (`0xd00a3584…7da`, +100000000 shannons), and a refund larger than the amount paid was refused. The hold-cancel refund and the tender record also pass. Output: `E2E RESULT: PASS`.
+
+---
+
+## Phase 9: tNGN xUDT and token channels (SHOULD)
+
+Started 2026-12-17 ~22:57 UTC with Maris's go-ahead.
+
+### Facts verified
+- **Fiber v0.10.1 whitelist config:** `ckb.udt_whitelist[]` entries hold `name`, `script{code_hash, hash_type, args}`, `cell_deps[]` (`type_id` script, or `tx_hash`/`index`/`dep_type`) and `auto_accept_amount`.
+  - Sources: `config/testnet/config.yml`, `tests/nodes/deployer/config.yml`, and the README types `UdtCfgInfos`/`UdtDep`/`UdtScript`.
+  - `args` is matched as a **regex** (`crates/fiber-lib/src/ckb/config.rs` `find_matching_udt`); an exact hex string matches.
+- **`auto_accept_amount`** is the minimum UDT funding the *opener* must put in for the peer to auto-accept (`fiber/network.rs` ~L6142). So the token liquidity comes from the opener: buyer-test opens to the hub, and the hub opens to the lender.
+- **RPC fields:** `open_channel.funding_udt_type_script`, plus `new_invoice.udt_type_script` and `send_payment.udt_type_script` (README L237, L695, L817).
+- **xUDT:** CCC `KnownScript.XUdt` on testnet has code_hash `0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb`, hash_type `type`, and cell dep type_id args `0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae` (from `client.getKnownScript`). It uses owner mode: args = the issuer's lock hash.
+
+### tNGN
+- **Issuer:** the lender CKB key. Type script args = `0x92aba569c5ded4db08d80ece42f0e0072909a7cabef5f1faf2ae2c670537cc2a`.
+- **Units:** 2 decimals (1 tNGN = 100 units), labelled "tNGN (testnet)" via `fmtTngn`.
+- **Mint:** [`0xbca32e7b…f953`](https://testnet.explorer.nervos.org/transaction/0xbca32e7bd2610eaff060998823435d34320a6d60f85714a0e9bdeb845f0cf953) — 10,000,000.00 tNGN each to the hub's and the buyer-test node's funding locks (indexer balances confirmed).
+- **Token info:** stored in `/opt/titlo/data/tngn.json`.
+- **Code:** `packages/ckb/src/tngn.ts` and `scripts/issue-tngn.ts`.
+- **Whitelist:** added on hub, lender and buyer next to RUSD, with `auto_accept_amount: 100000` (1,000 tNGN). Configs were backed up to `config.yml.bak.phase9.<ts>`. After restarting the nodes, `node_info.udt_cfg_infos` shows `['RUSD','tNGN']` on all three, and their peers reconnected.
+
+### GATE: 2026-12-17 22:58–23:00:51 UTC: PASS (`packages/ckb/scripts/phase9-gate.ts` on beam)
+- **buyer-test → hub:** `open_channel` funding 100,000.00 tNGN → ChannelReady at 22:59:20. Channel `0x1c49995d…7352`, outpoint `0x39b9d85a…752d00000000`.
+- **hub → lender:** `open_channel` funding 100,000.00 tNGN → ChannelReady at 23:00:30. Channel `0x858e0c68…ca2f`, outpoint `0x066584b1…323e00000000`.
+- **Invoice:** the lender's `new_invoice` for 500.00 tNGN uses `udt_type_script` = tNGN, `hash_algorithm` sha256 and `currency` Fibt; its payment_hash matches SHA256(preimage).
+- **Payment:**
+  - The first `send_payment` returned "no path found", because the new hub → lender channel had not been gossiped yet. The retry succeeded 20 s later.
+  - **Success**, payment_hash `0x2b203f11434a679c11313e35287ab67d19fef38103bedcd89ad5ec5cbe93527b`, fee 0x32 (0.50 tNGN, the hub's 1000 ppm).
+  - The buyer's `payment_preimage` hashes to the payment_hash, and the lender's invoice status is `Paid`.
+  - The buyer's tNGN channel balance went from 100,000.00 to 99,499.50 tNGN.
+- Output: `PHASE 9 GATE: PASS`.
+
+### Not done
+Titlo agreements priced in tNGN (API invoices and refunds with `udt_type_script`), and tNGN in the browser node (fiber-js whitelist plus tNGN funding). The gate is a node-to-node payment.

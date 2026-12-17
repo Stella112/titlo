@@ -3,4 +3,5 @@ export * from "./chain";
 export * from "./verify";
 export * from "./daypass";
 export * from "./title";
+export * from "./tngn";
 export { ccc } from "@ckb-ccc/core";
