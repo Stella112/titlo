@@ -1,4 +1,4 @@
-import { bytesToHex, hexToBytes, type Hex32 } from "./hex.js";
+import { bytesToHex, hexToBytes, type Hex32 } from "./hex";
 
 /** SHA-256 via WebCrypto (Node >= 20 and browsers) so the same code runs in API, simulator and verifier. */
 export async function sha256Bytes(data: Uint8Array): Promise<Uint8Array> {

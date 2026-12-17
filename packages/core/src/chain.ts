@@ -1,6 +1,6 @@
-import { CoreError } from "./errors.js";
-import { bytesToHex, hexToBytes, toHex32, type Hex32 } from "./hex.js";
-import { sha256n, sha256Bytes } from "./sha256.js";
+import { CoreError } from "./errors";
+import { bytesToHex, hexToBytes, toHex32, type Hex32 } from "./hex";
+import { sha256n, sha256Bytes } from "./sha256";
 
 /**
  * Titlo receipt hash chain (CLAUDE.md §6.1):

@@ -19,6 +19,9 @@ importers:
       '@nervosnetwork/fiber-js':
         specifier: 0.10.1
         version: 0.10.1
+      '@titlo/ckb':
+        specifier: workspace:*
+        version: link:../../packages/ckb
       '@titlo/core':
         specifier: workspace:*
         version: link:../../packages/core

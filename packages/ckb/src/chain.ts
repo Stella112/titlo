@@ -1,5 +1,5 @@
 import { ccc } from "@ckb-ccc/core";
-import { decodeRecord, encodeRecord, signingMessage, type BodyByKind, type RecordKind, type Signed } from "./records.js";
+import { decodeRecord, encodeRecord, signingMessage, type BodyByKind, type RecordKind, type Signed } from "./records";
 
 export const EXPLORER = "https://testnet.explorer.nervos.org/transaction/";
 

@@ -5,7 +5,7 @@ const isolated = [
 ];
 export default {
   output: "standalone",
-  transpilePackages: ["@titlo/core"],
+  transpilePackages: ["@titlo/core", "@titlo/ckb"],
   poweredByHeader: false,
   async headers() {
     return [

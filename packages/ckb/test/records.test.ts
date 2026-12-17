@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ccc } from "@ckb-ccc/core";
-import { canonicalJson, decodeRecord, encodeRecord, recordPrefix, signRecord, verifyRecordSig, type AgreementBody } from "../src/index.js";
+import { canonicalJson, decodeRecord, encodeRecord, recordPrefix, signRecord, verifyRecordSig, type AgreementBody } from "../src/index";
 
 const client = new ccc.ClientPublicTestnet();
 const lender = new ccc.SignerCkbPrivateKey(client, "0x" + "42".repeat(32)); // throwaway test key

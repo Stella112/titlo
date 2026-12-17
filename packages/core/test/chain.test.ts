@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildChain, chainRoot, chainTop, CoreError, linkAt, sha256, sha256n, verifyAdvance, verifyLink, type Hex32,
-} from "../src/index.js";
+} from "../src/index";
 
 const SEED = ("0x" + "11".repeat(32)) as Hex32;
 const AID = ("0x" + "a0".repeat(32)) as Hex32;

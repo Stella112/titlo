@@ -467,3 +467,60 @@ Started 2026-12-17 ~16:40 UTC, after Maris chose Caddy for WSS.
   - The screen recording.
 - **Why I can't do it:** both steps need Maris's passkey and device, and the share link carries a buyer bearer token, which I don't enter into non-local sites.
 - **Fresh demo link:** in `/opt/titlo/data/demo-link.txt` on the VPS (mode 600).
+
+---
+
+## Phase 6: bike simulator and verifier (MUST)
+
+Started 2026-12-17 ~21:45 UTC with Maris's go-ahead. Phase 5's JoyID screen recording is still pending from Maris.
+
+### Plan
+- **`packages/ckb` `verifyReceipt(client, …)`**, shared by the API and the browser.
+  - Reads the agreement cell from CKB testnet by tx hash and checks the lender signature.
+  - Hashes the receipt j times to reach the on-chain x0.
+  - Optionally checks anchors (SHA256(x_j‖salt) against the signed anchor cell) and the protected record.
+  - Computes the totals proven and the threshold status.
+- **`/verify` web page (public).**
+  - Input: a receipt pasted as a share link or JSON, a scanned QR (`BarcodeDetector` where the browser has it), or manual fields.
+  - It verifies **in the browser** against a public CKB testnet RPC, so it doesn't trust the Titlo server.
+  - It shows the totals, the threshold, the Protected status, and the explorer links.
+- **Signed day passes (§6.5).**
+  - Grace: `POST /agreements/{id}/grace` (buyer) gets a day pass signed by the lender's CKB key, under a policy of at most 3 grace days per agreement and passes of 1–3 days.
+  - The bike controller checks the signature against the lender pubkey it stores (CCC `Signer.verifyMessage`).
+  - The controller already has a grace window, locking after it, and permanent unlock at j=N.
+- **Gate:**
+  - A live script plus the browser verifier page validate a real Fiber receipt (Phase 4 agreement `0x9c9aa693…`, x_2 from the buyer node) against CKB testnet.
+  - A tampered receipt is rejected: wrong j, forged link, wrong salt, and a non-agreement tx.
+  - A forged or tampered day pass is rejected.
+
+### Corrections
+16. **Turbopack and `.js` import suffixes.** Next 16 / Turbopack can't resolve the `./x.js` specifiers that the TypeScript-source workspace packages used ("Module not found: Can't resolve './chain.js'"). Both `packages/core` and `packages/ckb` already use `moduleResolution: Bundler`, so their relative imports are now extensionless.
+    - tsc, tsx and vitest still pass: core 30/30, ckb 11/11.
+17. **What the browser verifier talks to.** CCC `ClientPublicTestnet` (1.25.0) uses `wss://testnet.ckb.dev/ws`, falling back to `https://testnet.ckb.dev/` and `https://testnet.ckbapp.dev/` (`dist/barrel-3180c79b.mjs`). The `/verify` page therefore reads CKB through a public node over WebSocket. Its Resource Timing list shows no request to the Titlo API or any other HTTP host while verifying.
+
+### GATE: 2026-12-17 ~21:45–21:50 UTC: PASS
+**1. Live script** `packages/ckb/scripts/verify-gate.ts` on beam, using chain data only:
+- **Valid:** the real receipt x_2 (`0x0c5984c6…a27b1f`, the buyer-test node's own `payment_preimage` from the Phase 4 Fiber payment) verifies against the on-chain agreement [`0x0da49e4f…63d3`](https://testnet.explorer.nervos.org/transaction/0x0da49e4f56ffb34439f3bb664ec2a098c0a02147f389df08c6f6af31bae063d3), block 23418166. Lender signature valid; `total_paid_proven 300000000 / 500000000`; threshold 1/2 → Protected.
+- **Anchor:** the commitment SHA256(x_2‖salt) matches the signed anchor cell.
+- **Protected record:** its link verifies against x0.
+- **Tampered inputs, all rejected:**
+  - j=3 → "hashing the receipt 3 times does not give the on-chain x0"
+  - one hex digit changed → rejected
+  - j=99 beyond N=4 → rejected
+  - wrong anchor salt → no match
+  - tender tx passed as an agreement → `not_found`
+- Output: `VERIFY GATE: PASS`.
+
+**2. Browser** (`https://titlo.16-61-50-207.sslip.io/verify?a=…&j=2&x=…&p=…`):
+- Shows **"Valid receipt"**: block 23,418,166, lender signature valid, 2 of 4 proven, 3 of 5 CKB paid, 2 CKB remaining, Protected (1/2), protected record valid.
+- With j changed to 3: **"Not valid"**, "hashing the receipt 3 times does not give the on-chain x0".
+
+**3. Day passes.** `POST /agreements/{id}/grace` (diagnostic agreement `0x583670ad…`) returned a pass signed by the lender's CKB key (`identity 0x02cddf9b…5548`, `CkbSecp256k1`). Grace days used: 1 of 3. In the bike simulator UI:
+- The pass edited to `days:3` → **"Rejected: signature does not verify"**.
+- The genuine pass → **"Accepted: lender-signed day pass verified"**, day pass until 18/12/2026 22:46.
+- Unit tests also cover: another key's signature, a spoofed identity, and the wrong agreement.
+
+**4. Bike controller** (Phase 5 evidence, browser receipt x_4):
+- Receipt claimed as j=3 → rejected.
+- Receipt as j=4 → "Accepted: verified with 4 SHA-256 hashes" → Unlocked.
+- Permanent unlock at j=N and grace-then-lock are implemented in `apps/web/lib/bike.ts` (`bikeMode`).

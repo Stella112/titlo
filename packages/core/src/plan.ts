@@ -1,4 +1,4 @@
-import { CoreError } from "./errors.js";
+import { CoreError } from "./errors";
 
 /**
  * Chain ledger for one agreement. Invariant: `last` (highest revealed link index) == units paid.

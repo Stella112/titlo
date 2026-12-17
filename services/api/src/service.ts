@@ -4,7 +4,7 @@ import {
   planHold, planInvoice, priceFor, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { acceptanceMessage, ccc, readRecord, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { acceptanceMessage, ccc, readRecord, signDayPass, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { verifyLink } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
@@ -32,6 +32,7 @@ export interface CreateAgreementInput {
 const ZERO32 = ("0x" + "00".repeat(32)) as Hex32;
 /** Testnet starter funds sent once per agreement to the buyer's browser-node CKB key, so it can open its channel to the hub. */
 export const NODE_FUNDING_SHANNONS = 600n * 100_000_000n;
+export const GRACE_DAYS_MAX = 3;
 
 export class TitloService {
   private lenderPubkey = "";
@@ -360,7 +361,7 @@ export class TitloService {
 
   receipts(id: string) {
     const a = this.must(id);
-    return a.receipts.map((r) => ({ ...r, anchor: a.onchain.anchors.find((x) => x.j === r.j) ?? null }));
+    return a.receipts.map((r) => ({ ...r, agreementTx: a.onchain.agreementTx ?? null, anchor: a.onchain.anchors.find((x) => x.j === r.j) ?? null }));
   }
 
   /** Anchor the latest revealed link: commitment = SHA256(x_j || salt). */
@@ -402,39 +403,29 @@ export class TitloService {
    * Chain-only verification: reads the agreement cell from CKB (not from this API's store),
    * checks the lender signature, then checks the receipt link against the on-chain x0 and optional anchors.
    */
+  /** Chain-only verification (shared with the browser verifier): see @titlo/ckb verifyReceipt. */
   async verifyOnchain(i: { agreementTx: string; link: Hex32; j: number; anchors?: { tx: string; salt: Hex32 }[]; protectedTx?: string }) {
-    const client = this.ckb.client;
-    const ag = await readRecord(client, i.agreementTx);
-    if (!ag || ag.kind !== "agreement") throw new ApiError("not_found", "no Titlo agreement record in that transaction");
-    const rec = ag.record as unknown as AgreementBody;
-    const lender = rec.lender_pubkey;
-    const linkOk = await verifyLink(i.link, i.j, rec.x0 as Hex32, { n: rec.n });
-    const receiptValid = ag.sigValid && linkOk;
-    const anchors = [];
-    for (const an of i.anchors ?? []) {
-      const r = await readRecord(client, an.tx, lender);
-      const body = r?.record as unknown as { agreement_id: string; j: number; commitment: string } | undefined;
-      const matches = !!r && r.kind === "anchor" && r.sigValid && body!.agreement_id === rec.agreement_id && body!.j === i.j
-        && (await commit(i.link, an.salt)) === body!.commitment;
-      anchors.push({ tx: an.tx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: body?.j ?? null, block: r?.blockNumber ?? null, commitment_matches: matches });
+    try { return await verifyReceipt(this.ckb.client, i); }
+    catch (e) {
+      if (e instanceof VerifyError) throw new ApiError(e.code, e.message);
+      throw e;
     }
-    let prot = null;
-    if (i.protectedTx) {
-      const r = await readRecord(client, i.protectedTx, lender);
-      const b = r?.record as unknown as { agreement_id: string; j: number; x_j: Hex32 } | undefined;
-      prot = { tx: i.protectedTx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: b?.j ?? null, block: r?.blockNumber ?? null,
-        link_valid: !!b && r!.kind === "protected" && b.agreement_id === rec.agreement_id && (await verifyLink(b.x_j, b.j, rec.x0 as Hex32, { n: rec.n })) };
-    }
-    const paid = BigInt(rec.deposit) + BigInt(i.j) * BigInt(rec.unit_price);
-    const [num, den] = rec.threshold.split("/").map((x) => BigInt(x)) as [bigint, bigint];
-    return {
-      source: "ckb-testnet", agreement_tx: i.agreementTx, agreement_block: ag.blockNumber, agreement_status: ag.status,
-      agreement_id: rec.agreement_id, lender_pubkey: lender, lender_sig_valid: ag.sigValid, x0: rec.x0, n: rec.n,
-      j: i.j, receipt_valid: receiptValid, units_proven: receiptValid ? i.j : 0,
-      total_paid_proven: receiptValid ? paid.toString() : rec.deposit, hp_price: rec.hp_price, threshold: rec.threshold,
-      protected_by_receipt: receiptValid && paid * den >= BigInt(rec.hp_price) * num,
-      anchors, protected_record: prot,
-    };
+  }
+
+  /**
+   * Grace request (CLAUDE.md §6.4/§6.5): the lender backend issues a day pass signed with the lender's CKB key.
+   * Policy (testnet demo): 1-3 days per pass, at most GRACE_DAYS_MAX grace days per agreement, only while not completed.
+   */
+  async requestGrace(id: string, days: number, reason: string) {
+    const a = this.must(id);
+    if (a.chain.last >= a.n) throw new ApiError("invalid_input", "agreement completed; no grace needed");
+    const used = (a.grace ?? []).reduce((s, g) => s + g.days, 0);
+    if (used + days > GRACE_DAYS_MAX) throw new ApiError("limit_exceeded", `grace limit is ${GRACE_DAYS_MAX} days per agreement`, { used });
+    const from = Date.now();
+    const pass = await signDayPass(this.ckb, { agreement_id: a.id, pass_id: randomUUID(), days, valid_from: from, valid_until: from + days * 86_400_000, reason: reason.slice(0, 120) });
+    (a.grace ??= []).push({ passId: pass.pass_id, days, reason: pass.reason, at: now() });
+    await this.store.save();
+    return { pass, grace_days_used: used + days, grace_days_max: GRACE_DAYS_MAX };
   }
 
   private close(inv: InvoiceRec, state: InvoiceRec["state"], reason: string) {

@@ -3,7 +3,7 @@ import { use, useEffect, useRef, useState } from "react";
 import { api, buyerToken, ckb, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
 import { hex, isReady, startBrowserNode, type FiberNode } from "@/lib/fiber";
-import { bikeMode, initBike, loadBike, submitLink, type BikeState } from "@/lib/bike";
+import { applyDayPass, bikeMode, initBike, loadBike, submitLink, type BikeState } from "@/lib/bike";
 
 const CHANNEL_FUNDING = 500n * CKB; // from the 600 testnet CKB starter funds; rest covers fees
 const MAX_FEE = CKB / 10n;
@@ -32,7 +32,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const reload = async () => { const x = await api<Agreement>("GET", `/agreements/${id}`); setA(x); return x; };
   useEffect(() => {
     setToken(buyerToken(id));
-    reload().then((x) => setBike(initBike({ id: x.id, x0: x.x0, n: x.n, lenderPubkey: x.lenderPubkey }))).catch((e) => setErr(e.message));
+    reload().then((x) => setBike(initBike({ id: x.id, x0: x.x0, n: x.n, lenderPubkey: x.lenderCkbPubkey }))).catch((e) => setErr(e.message));
     api("GET", "/hub").then((h) => (hub.current = h)).catch((e) => setErr(e.message));
     const saved = localStorage.getItem(`titlo:receipts:${id.toLowerCase()}`);
     if (saved) setPaid(JSON.parse(saved));
@@ -176,6 +176,18 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     setBusy("");
   }
 
+  async function grace() {
+    setErr(""); setBusy("Requesting a grace day…");
+    try {
+      const g = await api<{ pass: import("@titlo/ckb").SignedDayPass; grace_days_used: number; grace_days_max: number }>("POST", `/agreements/${id}/grace`, { token: token!, body: { days: 1, reason: "buyer requested grace day" } });
+      const v = await applyDayPass(id, g.pass);
+      log(v.ok ? `grace day pass verified by bike controller (${g.grace_days_used}/${g.grace_days_max} used)` : `bike rejected day pass: ${v.reason}`);
+      setBike(loadBike(id));
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+  const shareUrl = (r: PaidReceipt) => a?.onchain.agreementTx ? `/verify?a=${a.onchain.agreementTx}&j=${r.j}&x=${r.link}` : null;
+
   if (!a) return <main><p className="muted">{err || "Loading…"}</p></main>;
   const st = a.status;
   const pct = Math.min(100, Number((BigInt(st.total_paid) * 1000n) / BigInt(a.hpPrice)) / 10);
@@ -193,11 +205,12 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         <div className="badges"><span className="badge sim">Simulated</span> bike controller</div>
         <div className="bike">🏍️</div>
         <p className="big" style={{ textAlign: "center" }}>
-          {mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "grace" ? "Grace period" : "Locked"}
+          {mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : "Locked"}
         </p>
         {bike && bike.paidUntil > 0 && <p className="muted" style={{ textAlign: "center" }}>Paid until {new Date(bike.paidUntil).toLocaleString()} · last verified link j={bike.jLast}</p>}
       </div>
 
+      {token && !st.completed && <button className="secondary" disabled={!!busy} onClick={grace}>Request a grace day (lender-signed day pass)</button>}
       {!token && <p className="badge bad">Open your lender&apos;s link first (buyer key missing).</p>}
 
       {phase === "keys" && (
@@ -242,6 +255,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
               <p className="muted">Receipt (payment preimage, yours to keep):</p>
               <p className="mono">{r.link}</p>
               <p className="muted">Simulator: {r.bike}</p>
+              {shareUrl(r) && <a className="btn secondary" href={shareUrl(r)!} target="_blank" rel="noreferrer">Verify / share this receipt</a>}
             </div>
           ))}
         </>

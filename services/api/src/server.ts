@@ -23,6 +23,7 @@ export const schemas = {
   accept: z.object({ address: z.string().min(10).max(200), signature: z.string().min(2).max(4000), identity: z.string().min(2).max(2000), sign_type: z.string().min(1).max(40) }),
   node: z.object({ node_pubkey: pubkey }),
   nodeFunding: z.object({ address: z.string().min(10).max(200) }),
+  grace: z.object({ days: z.number().int().min(1).max(3).default(1), reason: z.string().min(1).max(120) }),
   invoice: z.object({ units: z.number().int().min(1).max(2000).default(1), kind: z.enum(["normal", "hold"]).default("normal"), hold_seconds: z.number().int().min(60).max(14 * 86400).optional() }),
   ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) }),
   tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
@@ -90,6 +91,12 @@ export function buildServer(svc: TitloService, tokens: { lender: string; buyer: 
     const { id } = parse(schemas.idParam, req.params);
     reply.status(201);
     return svc.fundNode(id, parse(schemas.nodeFunding, req.body).address);
+  });
+  app.post(`${P}/agreements/:id/grace`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = parse(schemas.grace, req.body);
+    reply.status(201);
+    return svc.requestGrace(id, b.days, b.reason);
   });
   app.get(`${P}/hub`, { preHandler: auth("public") }, async () => svc.hubInfo());
 

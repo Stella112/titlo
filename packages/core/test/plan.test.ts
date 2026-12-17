@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyPaid, buildChain, chainInvoiceParams, holdInvoiceParams, markIssued, minUnits, newChainState, planHold,
   planInvoice, priceFor, sha256, MIN_FINAL_EXPIRY_DELTA_MS, MAX_FINAL_EXPIRY_DELTA_MS, type Hex32,
-} from "../src/index.js";
+} from "../src/index";
 
 const SEED = ("0x" + "22".repeat(32)) as Hex32;
 const AID = ("0x" + "c0".repeat(32)) as Hex32;

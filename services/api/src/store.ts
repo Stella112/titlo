@@ -57,6 +57,7 @@ export interface AgreementRec {
   refunds: RefundRec[];
   returns: ReturnRec[];
   tenders: TenderRec[];
+  grace?: { passId: string; days: number; reason: string; at: string }[];
   onchain: OnchainRec;
 }
 

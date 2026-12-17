@@ -1,4 +1,4 @@
-import { CoreError } from "./errors.js";
+import { CoreError } from "./errors";
 
 /** 32-byte value as lowercase `0x`-prefixed hex (64 hex chars), the Fiber `Hash256` format. */
 export type Hex32 = `0x${string}`;

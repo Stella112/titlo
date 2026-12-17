@@ -1,6 +1,6 @@
-import { CoreError } from "./errors.js";
-import { toHex32, toRpcHex, type Hex32 } from "./hex.js";
-import { sha256 } from "./sha256.js";
+import { CoreError } from "./errors";
+import { toHex32, toRpcHex, type Hex32 } from "./hex";
+import { sha256 } from "./sha256";
 
 /**
  * Builders for Fiber v0.10.1 `new_invoice` params (crates/fiber-lib/src/rpc/README.md L678-707).
