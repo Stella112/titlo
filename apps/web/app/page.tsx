@@ -1,38 +1,71 @@
+import { BikeArt, CodeArt, LedgerArt, SunArt } from "@/components/Art";
 import { SignIn } from "@/components/SignIn";
 import { TryDemo } from "@/components/TryDemo";
 
-const STEPS: [string, string][] = [
-  ["Accept with a fingerprint", "JoyID signs your agreement and its price goes on CKB, where the lender cannot change it."],
-  ["Pay by the day", "Payments travel over Fiber from a node inside this page. Each one gives you a receipt to keep."],
-  ["Own it", "Pay three-fifths of a motorbike and you show as Protected: the lender must go to court to take it back. The last payment releases the title record and your deposit."],
+const FOR = [
+  { art: <BikeArt />, tag: "For buyers", title: "Pay by the day, keep the proof", text: "Pay for a motorbike or a solar kit in small steps. Every payment leaves a receipt on your phone.", href: "#demo", go: "Try the demo" },
+  { art: <LedgerArt />, tag: "For lenders", title: "Collect without arguments", text: "See collections, held payments and grace requests in one place, with records both sides can check.", href: "/lender", go: "Open the dashboard" },
+  { art: <CodeArt />, tag: "For developers", title: "Build on the same engine", text: "A REST API, webhooks and 16 assistant tools, with contract checks paid for over Fiber.", href: "/docs", go: "Read the docs" },
 ];
+const FAQ: [string, string][] = [
+  ["Is this real money?", "No. Titlo runs on CKB testnet and Fiber testnet. The tNGN you pay with is a test token and cannot be redeemed. The bike and solar devices are simulated."],
+  ["What happens when the bike is in the workshop?", "That day's payment can be held instead of paid. If the lender cancels it, the money returns to you and the app waits until it is confirmed back. Once a payment has settled, a refund is the lender's choice."],
+  ["What does Protected mean?", "You have paid three-fifths of the price of a motorbike. Under Nigeria's Hire-Purchase Act the lender must then go to court to take it back, with some exceptions. On a solar kit the mark only shows progress, because the Act probably does not cover it."],
+  ["What if the lender refuses my payment?", "You can record the refused attempt. It is evidence that you tried to pay, not a payment, and the app can draft a letter for you in four languages."],
+  ["Can someone check my receipt without asking the lender?", "Yes. The verifier runs in their own browser and compares your receipt with the agreement recorded on CKB. They see your history only if you share it."],
+  ["What if I lose my phone?", "JoyID brings back your sign-in, but not the payment node stored in the browser. Make a backup on the payment page and keep it somewhere safe."],
+];
+const Check = () => <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10.5 3.2 3.2L15 7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+
 export default function Home() {
   return (
     <main className="home">
       <section className="hero">
-        <div>
-          <h1>Every instalment is proof you own it.</h1>
-          <p className="lead">Pay for a motorbike or a solar kit day by day. You keep a receipt for every payment, and anyone can check it without asking the lender.</p>
-          <div className="actions"><a className="btn" href="#demo">Try the demo</a><SignIn secondary /></div>
-        </div>
-        <div className="card sample" role="img" aria-label="Example: a motorbike with 5 of 7 days paid, shown as Protected">
-          <div className="row"><b>Motorbike</b><span className="badge ok">Protected</span></div>
-          <div className="bar"><i style={{ width: "75%" }} /><b style={{ left: "60%" }} /></div>
-          <p className="muted">600 of 800 tNGN (testnet)</p>
-          <div className="row"><span>Day 5</span><span>Receipt valid</span></div>
-          <div className="row"><span>Day 4</span><span>Receipt valid</span></div>
-          <p className="muted">Example</p>
+        <p className="tag">Testnet demo on Fiber and CKB</p>
+        <h1>Every instalment is proof you own it</h1>
+        <p className="lead">Pay for a motorbike or a solar kit day by day. You keep a receipt for every payment, and <b>anyone can check it</b> without asking the lender.</p>
+        <div className="actions"><div><SignIn dark /></div><a className="btn" href="#demo">Try the demo</a></div>
+        <div className="stage" role="img" aria-label="Example: a motorbike with 5 of 7 days paid, shown as Protected">
+          <div className="days">{[1, 2, 3, 4, 5, 6, 7].map((d) => <div key={d} className={d < 6 ? "day paid" : "day"}><span>Day {d}</span>{d < 6 ? <i><Check /></i> : <i />}<small>{d < 6 ? "Paid" : "To pay"}</small></div>)}</div>
+          <div className="track">
+            <BikeArt />
+            <div><b>Motorbike</b><p>600 of 800 tNGN (testnet)</p><p className="faint">Example</p></div>
+            <ol><li className="done"><i><Check /></i>Accepted</li><li className="done"><i><Check /></i>Protected</li><li><i />Yours</li></ol>
+          </div>
         </div>
       </section>
-      <section><h2>How it works</h2><ol className="steps">{STEPS.map(([t, d]) => <li key={t}><b>{t}</b><p>{d}</p></li>)}</ol></section>
-      <section id="demo"><TryDemo /></section>
-      <section>
-        <h2>Also here</h2>
-        <div className="links">
-          <a className="card link" href="/check"><b>Check a contract</b><p>Find out what an instalment contract really costs before you sign.</p></a>
-          <a className="card link" href="/verify"><b>Verify a receipt</b><p>Paste a receipt or scan the code on a bike. Your browser checks it on CKB.</p></a>
-          <a className="card link" href="/lender"><b>Lender dashboard</b><p>Collections, held payments, grace requests and refunds.</p></a>
+
+      <section className="trio" aria-label="Who Titlo is for">
+        {FOR.map((f) => <a className="panel" href={f.href} key={f.tag}>{f.art}<p className="tag">{f.tag}</p><h2>{f.title}</h2><p>{f.text}</p><span className="go">{f.go}</span></a>)}
+      </section>
+
+      <section className="split">
+        <div className="say"><p className="tag">Pay</p><h2>A receipt for every day you pay</h2><p>Payments travel over Fiber from a node inside the page. The receipt arrives with the payment, so nobody can take your money and forget to write it down.</p><a className="go" href="/verify">Check a receipt</a></div>
+        <div className="panel tall">
+          <div className="table" role="img" aria-label="Example receipts for days 5, 4 and 3, all valid">
+            <div className="th"><span>Receipt</span><span>Amount</span></div>
+            {[5, 4, 3].map((d) => <div className="tr" key={d}><i><Check /></i><span>Day {d}<small>Valid on CKB</small></span><b>100 tNGN</b></div>)}
+          </div>
+          <h3>Checked against CKB, not the lender&apos;s word</h3><p>The price is recorded when you accept. Change a receipt and the check fails. This is an example, in test money.</p>
         </div>
+        <div className="panel"><div className="chips"><span>Held</span><span>Cancelled</span><span className="on">Confirmed back</span></div><h3>No use, no charge</h3><p>When the lender&apos;s workshop has your bike, the day&apos;s payment can be held, then cancelled. The app waits for the money to be back.</p></div>
+        <div className="panel"><SunArt /><h3>One engine, bikes and solar</h3><p>A motorbike unlocks with a signed pass, a solar kit with a code. Both devices are simulated here.</p></div>
+      </section>
+
+      <section id="demo" className="split demo-row">
+        <div className="say"><p className="tag">Try it</p><h2>Pay off a demo bike</h2><p>You get a small agreement of your own. Accept it with your fingerprint, pay for a day, and watch the device unlock.</p></div>
+        <TryDemo />
+      </section>
+
+      <section className="numbers">
+        <p className="tag">Measured on testnet, 18 December 2026</p><h2>An instalment in two seconds</h2>
+        <div><p><b>2.0 s</b>to pay one instalment through two public Fiber relays</p><p><b>0.4 s</b>for a cancelled payment to be confirmed back</p><p><b>16</b>tools an AI assistant can use, none of which can pay for a buyer</p></div>
+        <p className="faint">Single test runs, not an average or a promise.</p>
+      </section>
+
+      <section className="split faq">
+        <div className="say"><p className="tag">Questions</p><h2>Good things to ask</h2><p>Before you sign anything, find out what a contract really costs.</p><a className="go" href="/check">Check a contract</a></div>
+        <div>{FAQ.map(([q, a]) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}</div>
       </section>
     </main>
   );

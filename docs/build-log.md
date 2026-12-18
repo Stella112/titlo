@@ -1232,3 +1232,11 @@ All three Fiber nodes run on one server, so these times leave out real network d
 **Deployed `20261218200541` and rechecked (20:07 to 20:12 UTC).** `e2e-side.ts` PASS in 15 s. Public MCP: 16 tools, new statement wording, live status correct. `POST /audit` without payment gives 402. Pages answer 200.
 - `e2e-features.ts` did **not** pass after this deploy: it stops at its first step, because the demo button refuses new agreements ("the testnet wallet needs a top-up"). Its last pass was 19:48 UTC, before these wording changes; `features-test.ts` and `legal-text-test.ts` cover the changed code offline.
 - Cause: tonight's live test runs took the lender wallet from 55,000 to 27,948 free CKB, and five recent test demos still hold money back until 20:55 to 21:50. The wallet needs a faucet top-up; the limits were left as they are.
+
+**Wallet topped up (20:14 UTC).** 100,000 testnet CKB from the faucet to the test buyer wallet, moved on to the demo wallet: `0x3fd6557f72d9fe35efc42f879abdb7c50fa46c3d27853280dce8542fa695121d`, 127,946.91 CKB free afterwards. New demos open again.
+
+**`e2e-features.ts` (20:16 to 20:19 UTC): one failure.** Payments, holds, grace, rebate, Protected record, dispute, sharing and four AI answers passed. The AI affordability answer was refused (`ai_unavailable`) after three tries, because a number in it did not match the computed figures. That is the guard's intended behaviour, but the answer was not delivered in this run.
+
+## New look (18 Dec 2026)
+
+Home page, header, footer and shared styles redesigned. The layout style takes after zinc.com; the logo, colours, wording and drawings are Titlo's own. Geist fonts are downloaded at build time and served from our own address, so the payment page stays isolated (`crossOriginIsolated` true, fonts loaded). Checked at 375 and 1280 px against the local test API.
