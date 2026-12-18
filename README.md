@@ -37,13 +37,14 @@
 | Paid contract audits: no report, no charge | Our Rust lock script, which releases both only to the buyer |
 
 ```mermaid
-flowchart LR
-  B["Buyer's phone<br/>web app, JoyID, Fiber node"] -- Fiber payment --> H[Hub node] -- Fiber payment --> L[Lender node]
-  L -. payment secret = receipt .-> B
-  L --- A["REST API, MCP server,<br/>signed receipt log"]
-  A -- agreement, records --> C[("CKB testnet")]
-  C -- title and deposit --> B
-  B -- checks receipts directly --> C
+flowchart TB
+  B["Buyer's phone: web app, JoyID, Fiber node"]
+  B -- Fiber payment --> H[Hub node]
+  H -- Fiber payment --> L["Lender node, API, signed receipt log"]
+  L -. "payment secret = receipt" .-> B
+  L -- "agreement and records" --> C[("CKB testnet")]
+  C -- "title and deposit" --> B
+  B -- "checks receipts directly" --> C
 ```
 
 ## More screens
