@@ -44,7 +44,7 @@ People buy motorbikes, cars, solar kits and phones in instalments. The lender ke
 | Feature | What it does | Status |
 |---|---|---|
 | Instalment payment | Buyer node to hub to lender, over Fiber v0.10.1 | Tested live |
-| Payment from the browser | A Fiber node runs inside the payment page | Tested live in a desktop browser. **Not on a phone** |
+| Payment from the browser | A Fiber node runs inside the payment page | Tested live in a desktop browser. One day also paid by Maris on a phone with JoyID |
 | Two currencies | Testnet CKB and tNGN, our own test token | Tested live |
 | Public relays | One instalment went through two public Fiber relays in 2.0 s | Tested live (CKB only) |
 | Held payment | Money is locked, then taken or given back by the lender | Tested live, both ways |
@@ -187,7 +187,7 @@ Automated tests: 73 in the core package, 27 in the CKB package, 49 script checks
 
 ## 7. Not proven yet
 
-- A payment on a phone. Accepting an agreement with a real JoyID passkey works ([recorded on CKB](https://testnet.explorer.nervos.org/transaction/0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852)), but no phone payment has finished yet.
+- More than one phone. One phone run is done: an agreement accepted with a real JoyID passkey ([recorded on CKB](https://testnet.explorer.nervos.org/transaction/0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852)) and one day paid. The server confirms the passkey signature and the payment; the device is as reported by Maris. Other phone models, holds, returns and the title release were not tried on a phone.
 - A browser payment on the newest design. The payment code did not change.
 - Final recovery of money from an old channel, and the watchtower's punishment step.
 - Passkey restore on a second phone, and read aloud.

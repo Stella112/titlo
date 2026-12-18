@@ -16,9 +16,9 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 |---|---|---|
 | **Payments** | | |
 | Instalment payment over Fiber, node to node (test buyer node → hub → lender) | Implemented, Tested | `e2e-live.ts`; Phase 3 and the security review run |
-| Instalment payment from the browser node (fiber-js 0.10.1 over WSS) | Implemented, Tested live in a desktop browser | Not yet on a phone |
+| Instalment payment from the browser node (fiber-js 0.10.1 over WSS) | Implemented, Tested live in a desktop browser and, as reported by Maris, on a phone | Phone: one day in tNGN, 18 December, 21:31 UTC |
 | tNGN (testnet xUDT) payments, CKB-node buyer | Implemented, Tested | `e2e-tngn.ts`, Phase 9 gate |
-| tNGN payments from the browser node | Implemented, Tested live in a desktop browser | 18 December: payments of 3 days and 1 day, each receipt checked on the device. Not yet on a phone |
+| tNGN payments from the browser node | Implemented, Tested live in a desktop browser | 18 December: payments of 3 days and 1 day, each receipt checked on the device. One day paid from a phone, as reported by Maris; the lender's node shows it **Paid** |
 | **Sign-in** | | |
 | Sign in with JoyID from any page, and "My assets" | Implemented, Tested with a stand-in key | Full flow run in a browser with a local key in place of the passkey. The JoyID window itself needs a person: not yet tested here |
 | Find your agreements on another device with one signature | Implemented, Tested | `signin-test.ts` 6/6: one-time code, matched to the key that signed the acceptance, never to a named address. Does not move the payment node |
@@ -65,8 +65,8 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Each demo visitor's own lender view | Implemented, Tested live (`e2e-features.ts`) | Its key works for that one agreement only, with 100 tNGN (testnet) of rebates a day (`features-test.ts`) |
 | Section 84(4) certificate | Draft only | For a responsible person to check, complete and sign. Titlo certifies nothing |
 | **Onboarding** | | |
-| "Try the demo" button: a capped testnet agreement per visitor | Implemented, Tested (API flow live with a test key; button up to the JoyID step) | `e2e-demo.ts`, `demo-limits-test.ts`, `demo-route-test.ts`. Phone + JoyID run pending |
-| JoyID acceptance of the agreement | Implemented, Tested live by Maris with a real passkey | 18 December, 19:54 UTC, agreement `0x7b1f899c…`, recorded on CKB (`0x65737032…a852`). Payment on a phone still to do |
+| "Try the demo" button: a capped testnet agreement per visitor | Implemented, Tested (API flow live with a test key; button up to the JoyID step) | `e2e-demo.ts`, `demo-limits-test.ts`, `demo-route-test.ts`. Full run with JoyID by Maris on 18 December: accepted, set up, one day paid |
+| JoyID acceptance of the agreement | Implemented, Tested live by Maris with a real passkey | 18 December, 19:54 UTC, agreement `0x7b1f899c…`, recorded on CKB (`0x65737032…a852`). One day paid on it at 21:31 UTC |
 | Channel funded from the buyer's own JoyID wallet | Implemented, Tested live with a test key in place of the passkey | Fiber's external funding, signed in a separate tab (`/sign`) because JoyID needs a popup. JoyID itself not yet run on a phone. The other button still funds from the lender wallet |
 | Browser node key encrypted with WebAuthn PRF / passphrase | Implemented | Not tested on a phone |
 | Encrypted backup and restore (payment key, receipts, agreements, key to the open channel's money) | Implemented, Tested live in a desktop browser with a passphrase | `backup-test.ts`, and a wipe and restore on 18 December. Passkey restore on a second phone not tested |
