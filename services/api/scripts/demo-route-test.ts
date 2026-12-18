@@ -19,7 +19,7 @@ const post = (url: string, ip: string, token?: string, payload: object = {}) => 
 const burst = await Promise.all([1, 2, 3].map(() => post("/demo/agreements", "8.8.8.8")));
 check("3 parallel clicks from one address: 2 created, 1 refused", burst.map((r) => r.statusCode).sort().join() === "201,201,422", burst.map((r) => r.statusCode));
 const d = burst.find((r) => r.statusCode === 201)!.json();
-check("response is uncached and returns only id, buyer_token, network", burst[0]!.headers["cache-control"] === "no-store" && Object.keys(d).sort().join() === "buyer_token,id,network");
+check("response is uncached and returns only id, the two demo keys, network", burst[0]!.headers["cache-control"] === "no-store" && Object.keys(d).sort().join() === "buyer_token,id,lender_token,network");
 const view = (await app.inject({ url: `/api/v1/agreements/${d.id}` })).json();
 check("agreement is small tNGN, chain v2, no cooling-off, public view has no token", view.currency === "tNGN" && view.hpPrice === "80000" && view.chainVersion === 2 && view.coolingOffDays === 0 && !JSON.stringify(view).includes(d.buyer_token));
 check("node funding refused before acceptance", /accept the agreement first/.test((await post(`/agreements/${d.id}/node-funding`, "8.8.8.8", d.buyer_token, { address: "ckt1" + "q".repeat(60) })).body));

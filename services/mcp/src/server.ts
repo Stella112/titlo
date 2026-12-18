@@ -16,6 +16,7 @@ async function api(method: string, path: string, token?: string, body?: unknown)
     headers: { ...(body ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (r.ok && r.headers.get("content-type")?.includes("text/csv")) return r.text();
   const j = (await r.json().catch(() => ({}))) as { error?: { code: string; message: string; details?: unknown } };
   if (!r.ok) throw new ToolError(j.error?.code ?? `http_${r.status}`, j.error?.message ?? r.statusText, j.error?.details);
   return j;
@@ -79,8 +80,13 @@ export function buildServer(defaultToken?: string): McpServer {
 
   s.registerTool("titlo_get_statement", {
     title: "Get statement (s.6 / s.9)", description: "Buyer or lender. Hire-Purchase Act statement signed by the lender's CKB key: s.6 (amount paid, instalments due and unpaid with dates, amount still to become payable), s.9 status (paid or tendered vs the half / three-fifths threshold), s.9(2) sum recoverable, and the receipts as evidence. Facts only, not legal advice.",
-    inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
-  }, wrap(async (a: { agreement_id: string }, token) => ok(await api("GET", `/agreements/${a.agreement_id}/statement`, token))));
+    inputSchema: { agreement_id: hex32, language: z.enum(["en", "pcm", "yo", "ha"]).optional().describe("Also return the buyer's letter with the same figures in this language (the signed statement is in English)") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { agreement_id: string; language?: string }, token) => {
+    const st = (await api("GET", `/agreements/${a.agreement_id}/statement`, token)) as Record<string, unknown>;
+    if (!a.language) return ok(st);
+    const p = (await api("POST", `/agreements/${a.agreement_id}/rights-pack`, token, { language: a.language })) as { documents: { id: string; text: string }[] };
+    return ok({ statement: st, letter: p.documents.find((d) => d.id === "letter")?.text });
+  }));
 
   s.registerTool("titlo_check_contract", {
     title: "Check a contract (AI guidance)", description: "Public, advisory. Reads instalment contract text: prices, fees, true total cost, mismatched totals, clauses to question and proposed corrections. Every figure is quoted from the text and the sums are done in code, not by the AI. AI guidance, not legal advice. Nothing is stored.",
@@ -149,9 +155,9 @@ export function buildServer(defaultToken?: string): McpServer {
   s.registerTool("titlo_cancel_day", {
     title: "Cancel a held day (lender)",
     description: "Lender, moves money. Cancels the hold for `day`: the buyer's held payment is released back automatically (e.g. lender-caused downtime). Subject to the key's daily cap; audited.",
-    inputSchema: { agreement_id: hex32, day: z.number().int().min(1) },
+    inputSchema: { agreement_id: hex32, day: z.number().int().min(1), reason: z.string().max(120).optional().describe("For example: bike in the workshop") },
     annotations: { destructiveHint: true, idempotentHint: false },
-  }, wrap(async (a: { agreement_id: string; day: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/holds/${a.day}/cancel`, token), `Day ${a.day} cancelled; buyer refunded automatically.`)));
+  }, wrap(async (a: { agreement_id: string; day: number; reason?: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/holds/${a.day}/cancel`, token, a.reason ? { reason: a.reason } : undefined), `Day ${a.day} cancelled; buyer refunded automatically.`)));
 
   s.registerTool("titlo_send_rebate", {
     title: "Send a rebate to the buyer (lender)",
@@ -164,17 +170,18 @@ export function buildServer(defaultToken?: string): McpServer {
   }));
 
   s.registerTool("titlo_list_arrears", {
-    title: "List agreements in arrears (lender)", description: "Lender. Agreements behind schedule (1 instalment per day from acceptance, net of grace days), most behind first.",
-    inputSchema: {}, annotations: { readOnlyHint: true },
-  }, wrap(async (_a: Record<string, never>, token) => {
-    const r = (await api("GET", "/portfolio/arrears", token)) as { arrears: unknown[] };
+    title: "List agreements in arrears (lender)", description: "Lender. Agreements behind schedule (1 instalment per day from acceptance, net of grace days), most behind first, plus grace requests waiting for an answer and returns.",
+    inputSchema: { min_days: z.number().int().min(1).max(2000).default(1).describe("Only agreements at least this many days behind") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { min_days: number }, token) => {
+    const r = (await api("GET", `/portfolio/arrears?min_days=${a.min_days ?? 1}`, token)) as { arrears: unknown[] };
     return ok(r, `${r.arrears.length} agreement(s) in arrears.`);
   }));
 
   s.registerTool("titlo_export_portfolio", {
     title: "Export portfolio with proofs (lender)", description: "Lender. All agreements with totals, on-chain refs and each one's latest receipt (verifiable against x0 on CKB).",
-    inputSchema: {}, annotations: { readOnlyHint: true },
-  }, wrap(async (_a: Record<string, never>, token) => {
+    inputSchema: { format: z.enum(["json", "csv"]).default("json") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { format: string }, token) => {
+    if (a.format === "csv") return ok({ format: "csv", csv: await api("GET", "/portfolio/export?format=csv", token) });
     const r = (await api("GET", "/portfolio/export", token)) as { count: number };
     return ok(r, `${r.count} agreement(s) exported.`);
   }));

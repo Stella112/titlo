@@ -18,7 +18,6 @@ J='-H content-type:application/json'
 # public
 curl $B/agreements/$AG
 curl $B/agreements/$AG/status
-curl $B/agreements/$AG/receipts
 curl $B/agreements/$AG/onchain
 curl $B/agreements/$AG/acceptance-message
 curl $B/hub
@@ -31,7 +30,8 @@ curl -X POST $B/agreements/$AG/invoices -H "authorization: Bearer $BUYER" $J -d 
 curl -X POST $B/agreements/$AG/returns  -H "authorization: Bearer $BUYER" $J -d '{"reason":"faulty_product","refund_units":1}'
 curl -X POST $B/agreements/$AG/attempts -H "authorization: Bearer $BUYER" $J -d '{"amount":"100000000","method":"cash","note":"agent refused payment"}'
 curl -X POST $B/agreements/$AG/grace    -H "authorization: Bearer $BUYER" $J -d '{"days":1,"reason":"sick"}'
-curl -X POST $B/agreements/$AG/share    -H "authorization: Bearer $BUYER"
+curl -X POST $B/agreements/$AG/share    -H "authorization: Bearer $BUYER" $J -d '{"scope":"summary","expires_days":7}'
+curl $B/agreements/$AG/receipts -H "authorization: Bearer $BUYER"
 curl -X POST $B/agreements/$AG/accept   -H "authorization: Bearer $BUYER" $J -d '{"address":"ckt1…","signature":"…","identity":"…","sign_type":"JoyId"}'
 curl -X POST $B/agreements/$AG/node     -H "authorization: Bearer $BUYER" $J -d '{"node_pubkey":"03…"}'
 curl -X POST $B/agreements/$AG/node-funding -H "authorization: Bearer $BUYER" $J -d '{"address":"ckt1…"}'
@@ -60,17 +60,15 @@ curl -X DELETE $B/webhooks/<id> -H "authorization: Bearer $LENDER"
 
 Webhook signature guide: `docs/webhooks.md`.
 
-Not yet built: `/schemes/{id}/summary` (Phase 12).
-
 ## Public demo agreements
 
-`POST /demo/agreements` needs no key. The optional body `{ "asset": "solar" }` picks the solar kit (default `bike`). It returns `{ id, buyer_token, network }` for a new 7 x 100 tNGN (testnet) agreement.
+`POST /demo/agreements` needs no key. The optional body `{ "asset": "solar" }` picks the solar kit (default `bike`). It returns `{ id, buyer_token, lender_token, network }` for a new 7 x 100 tNGN (testnet) agreement.
 
 ```bash
 curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/demo/agreements
 ```
 
-Limits (`limit_exceeded`, 422), set by `DEMO_PER_DAY` (20), `DEMO_PER_ADDRESS` (5), `DEMO_WALLET_FLOOR_CKB` (20000) and `DEMO_RESERVE_CKB` (5500). `DEMO_PER_DAY=0` switches it off. A demo not accepted within 24 hours expires. A demo can record 2 tenders.
+Limits (`limit_exceeded`, 422), set by `DEMO_PER_DAY` (20), `DEMO_PER_ADDRESS` (5), `DEMO_WALLET_FLOOR_CKB` (20000) and `DEMO_RESERVE_CKB` (6000). `DEMO_PER_DAY=0` switches it off. A demo not accepted within 24 hours expires. A demo can record 2 tenders.
 
 ## Agreements priced in tNGN (testnet)
 
@@ -125,3 +123,37 @@ curl -s -X POST $B/statements/verify -H 'content-type: application/json' --data 
 ## Simulated solar device
 
 `GET /agreements/{id}/solar` lists OpenPAYGO codes; `POST /agreements/{id}/solar/code` with `{ "code": "123456789" }` enters one.
+
+## Rights pack, disputes and AI help
+
+```bash
+curl -X POST $B/agreements/$AG/rights-pack -H "authorization: Bearer $BUYER" $J -d '{"language":"pcm"}'   # en, pcm, yo, ha
+curl -X POST $B/agreements/$AG/disputes    -H "authorization: Bearer $BUYER" $J -d '{"reason":"Charged while the bike was in the workshop"}'
+curl -X POST $B/agreements/$AG/assist      -H "authorization: Bearer $BUYER" $J -d '{"topic":"balance","language":"en"}'
+curl -X POST $B/agreements/$AG/risk        -H "authorization: Bearer $LENDER" $J -d '{}'
+```
+
+- **Rights pack:** drafts with figures filled in by code. Not legal advice.
+- **Disputes:** the reply holds `canonical`, the exact text behind the hash on CKB. Keep it: the words are not published.
+- **`assist` topics:** `explain_contract`, `balance`, `affordability` (needs `earnings_per_day` and `costs_per_day`), `grace_request`, `return_request`, `credit_summary`. A reply with a number that is not in the facts is rejected (`ai_unavailable`, 503). The facts go to Fortytwo.
+
+## Grace requests
+
+`POST /agreements/{id}/grace` sends a request. The lender answers with `POST /agreements/{id}/grace/{gid}/approve` or `/decline`. An approved pass appears in `GET /agreements/{id}/passes`.
+
+## Sharing
+
+`POST /agreements/{id}/share` returns a link ending in `/shared#t=<token>`. `POST /shared` with `{ "token": "…" }` opens it. `GET /agreements/{id}/shares` lists working links; `DELETE /agreements/{id}/shares/{sid}` withdraws one. Only the buyer can do this.
+
+## Someone else pays
+
+- `GET /invoices/{payment_hash}` shows the state and amount of an invoice. It names nobody.
+- `POST /agent/pay` with `{ "payment_hash": "0x…" }` is the **simulated** payment agent: pretend cash, real Fiber testnet payment, demo agreements only.
+
+## Schemes
+
+`GET /schemes/{id}/summary` returns totals only. `demo-riders` is public; others need a lender key or the scheme key. Set `scheme_id` when creating an agreement.
+
+## Repeating a request safely
+
+Send `Idempotency-Key: <8 to 100 letters, digits, - or _>` with a `POST` or `DELETE`. The same key from the same caller returns the first successful reply for 24 hours and runs nothing twice. The same key with a different body is refused.

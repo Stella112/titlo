@@ -7,6 +7,7 @@ SSH="ssh -i $HOME/.ssh/beam_vps -o BatchMode=yes -o IdentitiesOnly=yes $T"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
 cd "$ROOT/apps/web"
+node scripts/copy-fiber.mjs >/dev/null
 npx next build >"$TMP/build.log" 2>&1 || { tail -30 "$TMP/build.log"; exit 1; }
 rm -rf .next/standalone/apps/web/public .next/standalone/apps/web/.next/static
 cp -r public .next/standalone/apps/web/public

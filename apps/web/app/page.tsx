@@ -13,6 +13,10 @@ export default function Home() {
         <a className="btn" href="/check">Check a contract with AI</a>
         <a className="btn secondary" href="/verify">Verify a receipt</a>
         <a className="btn secondary" href="/lender">Lender dashboard</a>
+        <a className="btn secondary" href="/investor">Check an investor export</a>
+        <a className="btn secondary" href="/union">Union and scheme totals</a>
+        <a className="btn secondary" href="/agent">Payment agent (simulated)</a>
+        <p className="muted"><a href="/docs">API and AI assistant guide</a> · <a href="/restore">Restore a backup on this phone</a></p>
       </div>
     </main>
   );

@@ -1119,7 +1119,7 @@
     },
     "/agreements/{id}/holds/{day}/cancel": {
       "post": {
-        "summary": "Cancel a hold invoice (buyer refunded automatically)",
+        "summary": "Cancel a hold invoice (buyer refunded automatically). Optional reason.",
         "tags": [
           "lender"
         ],
@@ -1150,6 +1150,23 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -2882,7 +2899,7 @@
     },
     "/portfolio/arrears": {
       "get": {
-        "summary": "Agreements behind schedule",
+        "summary": "Agreements behind schedule (?min_days=), grace requests to answer, and returns",
         "tags": [
           "lender"
         ],

@@ -12,6 +12,8 @@ export interface FiberNode {
 
 /** Warm the HTTP cache for the 16.6 MB bundle (called from the contract page while the buyer reads). */
 export function prefetchFiber() {
+  // Keeps the node file on the phone after the first download.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   fetch(FIBER_JS_URL, { cache: "force-cache" }).catch(() => undefined);
 }
 

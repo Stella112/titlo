@@ -21,3 +21,5 @@ vendor-src/
 # node data dirs
 nodes/
 contracts/titlo-lock/target/
+# copied from docs/ at build
+apps/web/public/docs/

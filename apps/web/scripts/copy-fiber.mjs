@@ -8,3 +8,9 @@ mkdirSync("public/fiber", { recursive: true });
 const out = `public/fiber/fiber-js-${version}.js`;
 copyFileSync(`${pkgDir}/dist/index.js`, out);
 console.log(`copied ${out} (${(statSync(out).size / 1e6).toFixed(1)} MB)`);
+
+// The public guides shown at /docs.
+import { cpSync, mkdirSync as mk } from "node:fs";
+const docs = new URL("../public/docs/", import.meta.url);
+mk(docs, { recursive: true });
+for (const f of ["openapi.yaml", "quickstart.md", "mcp.md", "api.md", "webhooks.md", "status.md"]) cpSync(new URL(`../../../docs/${f}`, import.meta.url), new URL(f, docs));

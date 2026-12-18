@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ckb, money, EXPLORER_TX } from "@/lib/api";
+import { Scan } from "@/components/Qr";
+import { money, EXPLORER_TX } from "@/lib/api";
 
 type Result = Awaited<ReturnType<typeof import("@titlo/ckb").verifyReceipt>>;
 
@@ -14,7 +15,6 @@ export default function VerifyPage() {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Result | null>(null);
   const [err, setErr] = useState("");
-  const [scan, setScan] = useState(false);
 
   async function load(qs: string) {
     const { receiptFromParams } = await import("@titlo/ckb");
@@ -39,22 +39,13 @@ export default function VerifyPage() {
     setBusy(false);
   }
 
-  async function scanQr() {
+  /** A receipt link is checked here; an agreement ID or a code from the asset opens its public status page. */
+  async function open(text: string) {
     setErr("");
-    const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => { detect(v: HTMLVideoElement): Promise<{ rawValue: string }[]> } }).BarcodeDetector;
-    if (!BD) { setErr("QR scanning is not supported in this browser — paste the receipt link instead."); return; }
-    setScan(true);
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-    const v = document.getElementById("cam") as HTMLVideoElement;
-    v.srcObject = stream; await v.play();
-    const det = new BD({ formats: ["qr_code"] });
-    const stop = () => { stream.getTracks().forEach((t) => t.stop()); setScan(false); };
-    for (let i = 0; i < 300; i++) {
-      const codes = await det.detect(v).catch(() => []);
-      if (codes[0]) { stop(); const r = await load(codes[0].rawValue); if (r) run(r.a, r.x, r.j, r.an ?? [], r.p ?? ""); return; }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    stop();
+    const id = /[?&]x=/.test(text) ? null : text.match(/0x[0-9a-f]{64}/i)?.[0];
+    if (id) { location.assign(`/p/${id.toLowerCase()}`); return; }
+    const r = await load(text);
+    if (r) run(r.a, r.x, r.j, r.an ?? [], r.p ?? "");
   }
 
   return (
@@ -63,10 +54,9 @@ export default function VerifyPage() {
       <h1>Verify a receipt</h1>
       <p className="muted">Checks a Titlo instalment receipt against the lender-signed agreement recorded on CKB. Runs in your browser against a public CKB node; it does not ask the Titlo server.</p>
       <div className="card">
-        <input placeholder="Paste a receipt link (…/verify?a=…&j=…&x=…)" value={paste} onChange={(e) => setPaste(e.target.value)} />
-        <button className="secondary" disabled={!paste} onClick={async () => { const r = await load(paste); if (r) run(r.a, r.x, r.j, r.an ?? [], r.p ?? ""); }}>Verify pasted link</button>
-        <button className="secondary" onClick={scanQr} disabled={scan}>{scan ? "Scanning…" : "Scan receipt QR"}</button>
-        <video id="cam" playsInline muted style={{ width: "100%", display: scan ? "block" : "none", borderRadius: 10 }} />
+        <input aria-label="Receipt link or agreement ID" placeholder="Paste a receipt link or an agreement ID" value={paste} onChange={(e) => setPaste(e.target.value)} />
+        <button className="secondary" disabled={!paste} onClick={() => open(paste)}>Check</button>
+        <Scan onCode={open} label="Scan a receipt, or the code on the bike or kit" />
       </div>
       <div className="card">
         <input placeholder="Agreement transaction hash 0x…" value={agTx} onChange={(e) => setAgTx(e.target.value)} />

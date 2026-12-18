@@ -8,11 +8,17 @@ export class ApiErr extends Error {
 }
 
 export async function api<T = any>(method: string, path: string, opts: { token?: string; body?: unknown } = {}): Promise<T> {
-  const r = await fetch(API + path, {
+  // Writes carry a key, so a repeat after a dropped connection gets the first answer instead of running twice.
+  const write = method === "POST" || method === "DELETE";
+  const init: RequestInit = {
     method,
-    headers: { ...(opts.body ? { "content-type": "application/json" } : {}), ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}) },
+    headers: { ...(opts.body ? { "content-type": "application/json" } : {}), ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(write ? { "idempotency-key": crypto.randomUUID() } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     cache: "no-store",
+  };
+  const r = await fetch(API + path, init).catch(async () => {
+    await new Promise((x) => setTimeout(x, 1500));
+    return fetch(API + path, init).catch(() => { throw new ApiErr("offline", "No connection to Titlo. Check your internet and try again."); });
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiErr(j?.error?.code ?? "http_" + r.status, j?.error?.message ?? r.statusText, j?.error?.details);
@@ -37,6 +43,9 @@ export function tngn(units: string | bigint | number): string {
 export function money(v: string | bigint | number, currency?: string | null): string {
   return currency === "tNGN" ? tngn(v) : ckb(v);
 }
+
+/** Demo only: the visitor's lender-side key for their own demo agreement. */
+export const lenderTokenKey = (id: string) => `titlo:demo-lender:${id.toLowerCase()}`;
 
 export function saveBuyerToken(id: string, token: string) { localStorage.setItem(`titlo:token:${id.toLowerCase()}`, token); }
 

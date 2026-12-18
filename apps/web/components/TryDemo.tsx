@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, saveBuyerToken } from "@/lib/api";
+import { api, lenderTokenKey, saveBuyerToken } from "@/lib/api";
 
 const KEY = "titlo:demo";
 
@@ -14,8 +14,9 @@ export function TryDemo() {
   async function start(asset: "bike" | "solar") {
     setErr(""); setBusy(true);
     try {
-      const d = await api<{ id: string; buyer_token: string }>("POST", "/demo/agreements", { body: { asset } });
+      const d = await api<{ id: string; buyer_token: string; lender_token?: string }>("POST", "/demo/agreements", { body: { asset } });
       saveBuyerToken(d.id, d.buyer_token);
+      if (d.lender_token) localStorage.setItem(lenderTokenKey(d.id), d.lender_token);
       localStorage.setItem(KEY, d.id);
       window.location.assign(`/a/${d.id}`);
     } catch (e) { setErr((e as Error).message); setBusy(false); }
@@ -26,6 +27,7 @@ export function TryDemo() {
       <h2 style={{ marginTop: 0 }}>Try it as a buyer</h2>
       <p className="muted">Get your own demo agreement: 7 days at 100 tNGN (testnet) a day. Accept with a JoyID passkey, pay from a Fiber node inside this page, and watch the simulated device unlock.</p>
       {mine && <a className="btn" href={`/a/${mine}`}>Continue my demo</a>}
+      {mine && <a className="btn secondary" href={`/lender?demo=${mine}`}>See my demo as the lender</a>}
       <button className={mine ? "secondary" : undefined} onClick={() => start("bike")} disabled={busy}>{busy ? "Creating your agreement…" : mine ? "New motorbike demo" : "Try the motorbike demo"}</button>
       <button className="secondary" onClick={() => start("solar")} disabled={busy}>{mine ? "New solar kit demo" : "Try the solar kit demo"}</button>
       {err && <p className="badge bad">{err}</p>}

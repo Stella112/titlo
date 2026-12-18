@@ -9,7 +9,7 @@ curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorizati
 ```
 
 - **URLs:** must be `https`. Plain `http` is allowed only for `127.0.0.1` / `localhost`.
-- **Events:** leave out `events` to subscribe to all eight.
+- **Events:** leave out `events` to subscribe to all eleven.
 - **List and remove:** `GET /webhooks` lists subscriptions and recent deliveries. `DELETE /webhooks/{id}` removes one.
 
 ## Events
@@ -24,6 +24,9 @@ curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorizati
 | `attempt.recorded` | the buyer recorded a refused payment attempt (CKB record; evidence, not payment) | `tender_id`, `amount`, `method`, `tx` |
 | `protected.reached` | the Protected record was written (threshold paid) | `j`, `threshold`, `protected_tx` |
 | `title.released` | the title Spore and deposit were released to the buyer on CKB | `spore_id`, `release_tx`, `buyer_address` |
+| `grace.requested` | the buyer asked for grace days | `request_id`, `days`, `reason` |
+| `grace.decided` | the lender approved or declined | `request_id`, `status`, `days` |
+| `dispute.opened` | the buyer recorded a dispute | `dispute_id`, `tx` |
 
 Body: `{"id":"evt_…","type":"…","created_at":"…","network":"testnet","data":{…}}`. Amounts are in shannons.
 

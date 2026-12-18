@@ -25,3 +25,7 @@ textarea, select { width: 100%; font: inherit; padding: 10px 12px; border-radius
 label { display: block; font-weight: 600; margin-top: 8px; } label.btn { font-weight: 600; } label input, label select { font-weight: 400; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line); }
 button.chip { width: auto; margin: 0; padding: 8px 12px; font-size: .85rem; background: var(--card); color: var(--ink); border: 1px solid var(--line); } button.chip.on { background: var(--brand); color: var(--brand-ink); }
+.qr { max-width: 260px; margin: 12px auto; background: #fff; border-radius: 10px; } .qr svg { display: block; width: 100%; height: auto; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; } summary { cursor: pointer; }
+.tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; } .tiles .card { margin: 0; padding: 12px; }
+@media print { body * { visibility: hidden; } .print, .print * { visibility: visible; } .print { position: absolute; inset: 0; border: 0; } .print button { display: none; } }

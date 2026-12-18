@@ -54,6 +54,8 @@ export const schemas = {
   dispute: z.object({ reason: z.string().trim().min(5).max(500) }),
   assist: z.object({ topic: z.enum(BUYER_TOPICS), language: z.enum(LANGUAGES).default("en"), earnings_per_day: amount.optional(), costs_per_day: amount.optional(), days: z.number().int().min(1).max(3).optional(), reason: z.string().trim().max(200).optional() }),
   risk: z.object({ language: z.enum(LANGUAGES).default("en") }),
+  cancelHold: z.object({ reason: z.string().trim().max(120).optional() }),
+  arrearsQuery: z.object({ min_days: z.coerce.number().int().min(1).max(2000).default(1) }),
   share: z.object({ scope: z.enum(["summary", "full"]).default("summary"), expires_days: z.number().int().min(1).max(90).default(7) }),
   openShare: z.object({ token: z.string().regex(/^[0-9a-f]{48}$/) }),
   shareParams: z.object({ id: hex32, sid: z.string().uuid() }),
@@ -281,7 +283,8 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
   });
   app.post(`${P}/agreements/:id/holds/:day/cancel`, { preHandler: auth("lender") }, async (req) => {
     const { id, day } = parse(schemas.holdParams, req.params);
-    return audit.run(keyOf(req), "hold.cancel", id, svc.holdAmount(id, day), () => svc.cancelHold(id, day));
+    const { reason } = parse(schemas.cancelHold, req.body);
+    return audit.run(keyOf(req), "hold.cancel", id, svc.holdAmount(id, day), () => svc.cancelHold(id, day, reason ? `lender_cancel: ${reason}` : undefined));
   });
   app.post(`${P}/agreements/:id/rebates`, { preHandler: auth("lender") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
@@ -290,7 +293,12 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
     reply.status(201);
     return out;
   });
-  app.get(`${P}/portfolio/arrears`, { ...demoOk, preHandler: auth("lender") }, async (req) => ({ arrears: svc.listArrears().filter((x) => !keyOf(req).only || x.agreement_id === keyOf(req).only) }));
+  app.get(`${P}/portfolio/arrears`, { ...demoOk, preHandler: auth("lender") }, async (req) => {
+    const { min_days } = parse(schemas.arrearsQuery, req.query), mine = (x: { agreement_id: string }) => !keyOf(req).only || x.agreement_id === keyOf(req).only;
+    const rows = svc.portfolio().agreements.filter(mine);
+    return { arrears: svc.listArrears(min_days).filter(mine), grace_requests: rows.flatMap((r) => r.grace_requests.map((g) => ({ agreement_id: r.agreement_id, ...g }))),
+      returns: rows.filter((r) => r.returned_at).map((r) => ({ agreement_id: r.agreement_id, returned_at: r.returned_at })) };
+  });
   app.get(`${P}/portfolio/export`, { ...demoOk, preHandler: auth("lender") }, async (req, reply) => {
     const out = svc.portfolio(), only = keyOf(req).only;
     if (only) { out.agreements = out.agreements.filter((x) => x.agreement_id === only); out.count = out.agreements.length; }

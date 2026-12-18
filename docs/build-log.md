@@ -1084,3 +1084,19 @@ E2E RESULT: PASS
 - `e2e-live.ts` PASS 11:52:34-11:53:52, agreement `0xad0a72e6...c026`, 3-unit payment hash `0xd242f03e...baab`: a second 3-unit invoice replaced the unpaid one, the raw preimage was rejected as a link, the unmasked one verified, and the receipt log verified.
 
 **Outage 11:17-11:42 UTC:** the VPS ran out of memory (no swap). The kernel killed another project's job, `prism-validate` (about 2 GB, no memory limit, runs hourly at about :21). Titlo's services did not restart. Titlo's units now have `OOMScoreAdjust=-600`, so the kernel prefers to kill something else. That does not prevent another freeze.
+
+## Matching the description ("i want it matching the description perfectly"), 2026-12-18
+
+**Built:** rights pack in 4 languages, read aloud, AI wording with checked numbers, disputes on CKB, grace decided by the lender, expiring share links, asset page, someone else pays, simulated payment agent, union totals, investor check page, each demo's own lender view, encrypted backup and restore, held payments after the cooling-off window, repeat-safe writes, weekly anchors, daily audit-log anchor, cached Fiber node file, public guides at `/docs`, 16th MCP tool.
+
+**Corrections**
+- The signed statement counted refused payment attempts toward the s.9 threshold. It now counts receipts only (C9).
+- `pnpm` `@types/qrcode` could not be fetched (DNS error), so `apps/web/types/qrcode.d.ts` declares the one function used.
+
+**Offline (seen passing):** `features-test` 33/33, `demo-route-test` 10/10, `demo-limits-test` 12/12, `invoice-log-test` 13/13, `paygo-test` 9/9, core 58/58, ckb 18/18, `backup-test` 6/6, `tools-test` 9/9 (MCP over HTTP against a local API), production web build.
+
+**Local browser (375x812, stand-in Fiber node, CKB writes and AI):** home to demo, `/pay`, `/agent`, `/p/<id>`, help page (Pidgin pack, dispute, share link), `/shared`, grace request, lender approval, bike unlocked by the pass, `/union`, `/verify`, `/docs`, `/investor` (bad file, unknown transaction).
+
+**Live tests still running at 12:07 UTC when the server stopped answering:** `e2e-tngn` (hold cancel seen passing), `e2e-title` PASS, `e2e-cooling` part A PASS. `e2e-chain` result not seen.
+
+**Second outage from about 12:11 UTC:** ports accept connections but SSH and the site do not answer. Nothing above is deployed yet.

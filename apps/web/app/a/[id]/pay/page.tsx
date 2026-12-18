@@ -1,5 +1,7 @@
 "use client";
 import { use, useEffect, useRef, useState } from "react";
+import { Qr } from "@/components/Qr";
+import { makeBackup } from "@/lib/backup";
 import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
@@ -8,6 +10,7 @@ import { applyCredential, applyDayPass, bikeMode, initBike, loadBike, type BikeS
 
 const CHANNEL_FUNDING = 500n * CKB; // from the 600 testnet CKB starter funds; rest covers fees
 const MAX_FEE = CKB / 10n;
+interface GraceReq { id: string; days: number; status: "pending" | "approved" | "declined"; pass?: import("@titlo/ckb").SignedDayPass }
 type Phase = "keys" | "starting" | "channel" | "ready";
 interface PaidReceipt { j: number; link: string; paymentHash: string; units: number; amount: string; at: string; bike: string }
 interface HeldPayment { j: number; paymentHash: string; units: number; amount: string; at: string }
@@ -30,6 +33,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const [held, setHeld] = useState<HeldPayment[]>([]);
   const [retMsg, setRetMsg] = useState("");
   const [logCheck, setLogCheck] = useState<{ ok: boolean; count: number; reason?: string } | null>(null);
+  const [graceReq, setGraceReq] = useState<GraceReq | null>(null);
+  const [payLink, setPayLink] = useState("");
+  const keysRef = useRef<NodeKeys | null>(null);
   const node = useRef<FiberNode | null>(null);
   const hub = useRef<HubInfo | null>(null);
   const isTngn = () => a?.currency === "tNGN";
@@ -46,8 +52,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     if (saved) setPaid(JSON.parse(saved));
     const savedHeld = localStorage.getItem(`titlo:held:${id.toLowerCase()}`);
     if (savedHeld) setHeld(JSON.parse(savedHeld));
-    const t = setInterval(() => setBike(loadBike(id)), 5000);
-    return () => clearInterval(t);
+    checkGrace().catch(() => undefined);
+    const t = setInterval(() => setBike(loadBike(id)), 5000), g = setInterval(() => checkGrace().catch(() => undefined), 10_000);
+    return () => { clearInterval(t); clearInterval(g); };
   }, [id]);
   useEffect(() => { localStorage.setItem(`titlo:receipts:${id.toLowerCase()}`, JSON.stringify(paid)); }, [paid, id]);
   useEffect(() => { localStorage.setItem(`titlo:held:${id.toLowerCase()}`, JSON.stringify(held)); }, [held, id]);
@@ -80,6 +87,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   }, [phase, held, id]);
 
   async function boot(keys: NodeKeys) {
+    keysRef.current = keys;
     setPhase("starting");
     const h = hub.current!;
     const n = await startBrowserNode(keys, h.hub_wss_multiaddr, log, h.tngn?.script ?? null);
@@ -175,7 +183,32 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     setBusy("");
   }
 
-  async function pay(days: number) {
+  /** Grace is the lender's decision: show the request, and hand an approved pass to the controller. */
+  async function checkGrace() {
+    const t = buyerToken(id); if (!t) return;
+    const r = await api<{ grace?: GraceReq[] }>("GET", `/agreements/${id}/passes`, { token: t });
+    const g = r.grace?.at(-1) ?? null;
+    setGraceReq(g);
+    if (g?.status === "approved" && g.pass && !loadBike(id)?.passIds?.includes(g.pass.pass_id)) { await applyDayPass(id, g.pass); setBike(loadBike(id)); }
+  }
+  async function inviteToPay(units: number) {
+    setErr(""); setBusy("Making the payment link…");
+    try {
+      const inv = await api<{ payment_hash: string; kind?: string }>("POST", `/agreements/${id}/invoices`, { token: token!, body: { units } });
+      setPayLink(`${location.origin}/pay?h=${inv.payment_hash}`);
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+  async function saveBackup() {
+    setErr("");
+    try {
+      const url = URL.createObjectURL(new Blob([await makeBackup(keysRef.current!)], { type: "application/json" }));
+      const l = document.createElement("a"); l.href = url; l.download = `titlo-backup-${new Date().toISOString().slice(0, 10)}.json`; l.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) { setErr((e as Error).message); }
+  }
+
+  async function pay(days: number, hold = false) {
     setErr("");
     const n = node.current!;
     try {
@@ -186,7 +219,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       // to the next payable count (the extra link is priced in, CLAUDE.md §6.1) and show the real amount.
       let inv: { invoice: string; payment_hash: string; amount: string; link_index: number; units: number; nonce?: string; kind?: string; cooling_off_ends_at?: string } | null = null;
       for (let u = units; u < units + 5 && !inv; u++) {
-        try { inv = await api("POST", `/agreements/${id}/invoices`, { token: token!, body: { units: u } }); }
+        try { inv = await api("POST", `/agreements/${id}/invoices`, { token: token!, body: { units: u, ...(hold ? { kind: "hold" } : {}) } }); }
         catch (e) { if ((e as { code?: string }).code !== "invoice_exists") throw e; log(`${u} day(s) not payable (burnt hash) → trying ${u + 1}`); }
       }
       if (!inv) throw new Error("no payable invoice found");
@@ -197,7 +230,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       const s = await n.invokeCommand("send_payment", [{ invoice: inv.invoice, max_fee_amount: hex(isTngn() ? 500n : MAX_FEE), ...(hints?.length ? { hop_hints: hints } : {}) }]);
       if (inv.kind === "hold") {
         // Cooling-off: the money is held, not taken. The lender's day pass runs the asset meanwhile.
-        setBusy("Payment held in cooling-off… waiting for the lender's node to receive it");
+        setBusy("Payment held… waiting for the lender's node to receive it");
         let got = false;
         for (let i = 0; i < 60 && !got; i++) {
           const st2 = (await reload()).status;
@@ -208,7 +241,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         const ps = await api<{ passes: { day: number; pass: import("@titlo/ckb").SignedDayPass }[] }>("GET", `/agreements/${id}/passes`, { token: token! });
         const dp = ps.passes.find((x) => x.day === inv!.link_index);
         const v = dp ? await applyDayPass(id, dp.pass) : { ok: false, reason: "no day pass" };
-        log(`held ${inv.units} day(s) (cooling-off until ${new Date(inv.cooling_off_ends_at ?? "").toLocaleString()}); day pass ${v.ok ? "verified by bike controller → unlocked" : "rejected: " + v.reason}`);
+        log(`held ${inv.units} day(s)${inv.cooling_off_ends_at ? ` (cooling-off until ${new Date(inv.cooling_off_ends_at).toLocaleString()})` : ""}; day pass ${v.ok ? "verified by bike controller → unlocked" : "rejected: " + v.reason}`);
         setHeld((x) => [...x, { j: inv!.link_index, paymentHash: s.payment_hash, units: inv!.units, amount: inv!.amount, at: new Date().toISOString() }]);
         setBike(loadBike(id));
         await refreshChannel();
@@ -247,10 +280,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   async function grace() {
     setErr(""); setBusy("Requesting a grace day…");
     try {
-      const g = await api<{ pass: import("@titlo/ckb").SignedDayPass; grace_days_used: number; grace_days_max: number }>("POST", `/agreements/${id}/grace`, { token: token!, body: { days: 1, reason: "buyer requested grace day" } });
-      const v = await applyDayPass(id, g.pass);
-      log(v.ok ? `grace day pass verified by bike controller (${g.grace_days_used}/${g.grace_days_max} used)` : `bike rejected day pass: ${v.reason}`);
-      setBike(loadBike(id));
+      await api("POST", `/agreements/${id}/grace`, { token: token!, body: { days: 1, reason: "buyer requested a grace day" } });
+      log("grace request sent to the lender");
+      await checkGrace();
     } catch (e) { setErr((e as Error).message); }
     setBusy("");
   }
@@ -353,7 +385,8 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         {bike && bike.paidUntil > 0 && <p className="muted" style={{ textAlign: "center" }}>Paid until {new Date(bike.paidUntil).toLocaleString()} · last verified link j={bike.jLast}</p>}
       </div>}
 
-      {token && !st.completed && <button className="secondary" disabled={!!busy} onClick={grace}>Request a grace day (lender-signed day pass)</button>}
+      {token && !st.completed && <button className="secondary" disabled={!!busy} onClick={grace} hidden={graceReq?.status === "pending"}>Ask the lender for a grace day</button>}
+      {graceReq && !st.completed && <p className={`badge ${graceReq.status === "approved" ? "ok" : graceReq.status === "declined" ? "bad" : "testnet"}`} role="status">Grace request for {graceReq.days} day(s): {graceReq.status === "pending" ? "waiting for the lender" : graceReq.status}</p>}
       {!token && <p className="badge bad">Open your lender&apos;s link first (buyer key missing).</p>}
 
       {phase === "keys" && (
@@ -383,12 +416,30 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
             <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
             <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
           </div>
+          {!st.cooling_off?.active && <button className="secondary" disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(1, true)}>Pay today, but hold it until the day is delivered</button>}
           {held.filter((h) => !st.holds_pending?.some((x) => x.day === h.j)).length > 0 && <p className="badge testnet">Recovery pending or settling: waiting for your own node to confirm</p>}
-          {held.length > 0 && <p className="muted">Held in cooling-off: {held.map((h) => `${h.units} day(s) (link ${h.j})`).join(", ")}. Receipts arrive when the lender settles.</p>}
+          {held.length > 0 && <p className="muted">Held, not taken yet: {held.map((h) => `${h.units} day(s) (link ${h.j})`).join(", ")}. Receipts arrive when the lender settles.</p>}
           {busy && <p className="muted">{busy}</p>}
         </div>
       )}
       {err && <p className="badge bad">{err}</p>}
+
+      {token && a.acceptance && !st.completed && !st.returned_at && !st.cooling_off?.active && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Someone else pays</h2>
+          <p className="muted">A relative or a payment agent scans this. The days go on your agreement.</p>
+          <div className="grid2"><button className="secondary" disabled={!!busy} onClick={() => inviteToPay(1)}>1 day</button><button className="secondary" disabled={!!busy} onClick={() => inviteToPay(3)}>3 days</button></div>
+          {payLink && <><Qr text={payLink} label="Payment link" /><p className="mono">{payLink}</p><button className="secondary" onClick={() => navigator.clipboard.writeText(payLink)}>Copy link</button><p className="muted">Works for 1 hour. Making a new payment cancels it.</p></>}
+        </div>
+      )}
+      {phase !== "keys" && phase !== "starting" && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Backup</h2>
+          <p className="muted">Saves your payment key, receipts and agreement in one encrypted file. It opens only with {storedMethod() === "prf" ? "your passkey" : "your passphrase"}. Money inside an open channel is not part of it.</p>
+          <button className="secondary" onClick={saveBackup}>Save an encrypted backup</button>
+        </div>
+      )}
+      {token && <a className="btn secondary" href={`/a/${id}/help`}>Help, rights pack and sharing</a>}
 
       {token && !st.completed && (
         <div className="card">
@@ -426,6 +477,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
               <p className="muted">Receipt (payment preimage, yours to keep):</p>
               <p className="mono">{r.link}</p>
               <p className="muted">Simulator: {r.bike}</p>
+              {shareUrl(r) && <details><summary className="muted">Show as a code</summary><Qr text={location.origin + shareUrl(r)} label="Receipt link" /></details>}
               {shareUrl(r) && <a className="btn secondary" href={shareUrl(r)!} target="_blank" rel="noreferrer">Verify / share this receipt</a>}
             </div>
           ))}

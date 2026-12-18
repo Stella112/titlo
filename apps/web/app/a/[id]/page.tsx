@@ -63,6 +63,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
         <h2 style={{ marginTop: 0 }}>In plain words</h2>
         <p>You pay {money(a.unitPrice, a.currency)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone you share it with can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, the app shows <b>Protected</b>: the threshold this product uses for Hire-Purchase Act s.9 (not yet confirmed against the statute; not legal advice). When the last instalment is paid, a digital title record (a Spore on CKB testnet) and your deposit move to your wallet. The Spore is evidence of completion, not a registered vehicle title.</p>
         <p className="muted">Terms summary generated from the agreement data. Not legal advice.</p>
+        {token && <a className="btn secondary" href={`/a/${id}/help`}>Explain in my language, or read it aloud</a>}
       </div>
 
       <div className="card">
@@ -75,6 +76,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
           <p><span className="badge ok">Accepted</span> by <span className="mono">{a.acceptance.address}</span></p>
           {a.onchain.agreementTx && <p className="muted">Agreement on CKB testnet: <a href={EXPLORER_TX + a.onchain.agreementTx} target="_blank" rel="noreferrer" className="mono">{a.onchain.agreementTx.slice(0, 18)}…</a></p>}
           <a className="btn" href={`/a/${id}/pay`}>Pay instalments</a>
+          <a className="btn secondary" href={`/p/${id}`}>Public status and code for the {a.assetType === "solar" ? "kit" : a.assetType}</a>
         </div>
       ) : token ? (
         <div className="card">
