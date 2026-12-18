@@ -188,7 +188,6 @@ Automated tests: 73 in the core package, 27 in the CKB package, 49 script checks
 ## 7. Not proven yet
 
 - More than one phone. One phone run is done: an agreement accepted with a real JoyID passkey ([recorded on CKB](https://testnet.explorer.nervos.org/transaction/0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852)) and one day paid. The server confirms the passkey signature and the payment; the device is as reported by Maris. Other phone models, holds, returns and the title release were not tried on a phone.
-- A browser payment on the newest design. The payment code did not change.
 - Final recovery of money from an old channel, and the watchtower's punishment step.
 - Passkey restore on a second phone, and read aloud.
 - Legal text reviewed by a lawyer. It was compared with the published Hire-Purchase Act only.
