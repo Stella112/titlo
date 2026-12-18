@@ -42,7 +42,7 @@ const settled = (h: string, ms = 240_000) => until("payment final", async () => 
 
 // 4 daily instalments of 500 tNGN, deposit 1,000 tNGN, HP 3,000 tNGN (cash 2,500 tNGN)
 const ag = await api("POST", "/agreements", L, {
-  asset_type: "bike", asset_description: "Test e-bike priced in tNGN (testnet)", n: 4, currency: "tNGN",
+  asset_type: "bike", asset_description: "Test e-bike priced in tNGN (testnet)", n: 4, currency: "tNGN", cooling_off_days: 0,
   unit_price: String(500n * NAIRA), cash_price: String(2_500n * NAIRA), hp_price: String(3_000n * NAIRA), deposit: String(1_000n * NAIRA),
   buyer_pubkey: me.pubkey,
 });

@@ -94,3 +94,56 @@ export async function releaseTitle(client: ccc.Client, p: Parameters<typeof buil
   await waitCommitted(client, txHash, 300_000);
   return { txHash };
 }
+
+/**
+ * Agreed return (titlo-lock path b, witness 0x01): lender + buyer co-sign. The deposit (CKB or tNGN cell) goes to the
+ * buyer, the title Spore goes back to the lender (product returned). Inputs: [spore, deposit, lender cell, buyer cell];
+ * the buyer's cell returns to the buyer, the lender's cell (less the fee) to the lender.
+ * Signing order: the lender's witness placeholder is prepared here; the buyer signs next (JoyID adds its own cell deps
+ * before signing), and the lender signs last (signOnlyTransaction), so no signature is invalidated.
+ */
+export async function buildCoRelease(lender: ccc.Signer, p: {
+  deployment: LockDeployment; sporeId: ccc.HexLike; depositOutPoint: ccc.OutPointLike; buyerLock: ccc.ScriptLike; buyerCell: ccc.OutPointLike;
+  /** A lender cell reserved for this tx (non-empty data, so ordinary capacity collection never spends it meanwhile). */
+  lenderCell: ccc.OutPointLike; feeShannons?: bigint;
+}) {
+  const client = lender.client;
+  const s = await findSpore(client, p.sporeId);
+  if (!s) throw new Error("spore not found (already released?)");
+  const dep = await client.getCell(p.depositOutPoint);
+  if (!dep) throw new Error("deposit cell not found");
+  const bc = await client.getCell(p.buyerCell);
+  if (!bc) throw new Error("buyer co-sign cell not found");
+  const buyerLock = ccc.Script.from(p.buyerLock);
+  if (!bc.cellOutput.lock.eq(buyerLock)) throw new Error("buyer cell is not under the buyer's lock");
+  const lenderLock = (await lender.getRecommendedAddressObj()).script;
+  const lc = await client.getCell(p.lenderCell);
+  if (!lc || !lc.cellOutput.lock.eq(lenderLock)) throw new Error("reserved lender cell not found");
+  const fee = p.feeShannons ?? 200_000n;
+  const tx = ccc.Transaction.from({
+    cellDeps: [{ outPoint: { txHash: p.deployment.txHash, index: p.deployment.index }, depType: "code" }],
+    inputs: [{ previousOutput: s.cell.outPoint }, { previousOutput: dep.outPoint }, { previousOutput: lc.outPoint }, { previousOutput: bc.outPoint }],
+    outputs: [
+      { lock: lenderLock, type: s.cell.cellOutput.type, capacity: s.cell.cellOutput.capacity },
+      { lock: buyerLock, capacity: dep.cellOutput.capacity, ...(dep.cellOutput.type ? { type: dep.cellOutput.type } : {}) },
+      { lock: lenderLock, capacity: lc.cellOutput.capacity - fee },
+      { lock: buyerLock, capacity: bc.cellOutput.capacity },
+    ],
+    outputsData: [s.cell.outputData, dep.outputData, "0x", bc.outputData],
+  });
+  await tx.addCellDepInfos(client, getSporeScriptInfo(client).cellDeps);
+  if (dep.cellOutput.type) await tx.addCellDepsOfKnownScripts(client, ccc.KnownScript.XUdt);
+  tx.setWitnessArgsAt(0, ccc.WitnessArgs.from({ lock: "0x01" }));
+  tx.setWitnessAt(1, "0x");
+  if (s.scriptInfo.cobuild) injectCobuild(tx, [assembleTransferSporeAction(s.cell.cellOutput, tx.outputs[0]!)]);
+  return lender.prepareTransaction(tx);
+}
+
+/** The parts of a co-release tx the buyer must not change: inputs, outputs and data (cell deps and witnesses may differ). */
+export function coReleaseFingerprint(tx: ccc.Transaction) {
+  return ccc.hashCkb(ccc.bytesFrom(JSON.stringify({
+    i: tx.inputs.map((x) => [x.previousOutput.txHash, x.previousOutput.index.toString(), x.since.toString()]),
+    o: tx.outputs.map((x) => [x.capacity.toString(), x.lock.hash(), x.type?.hash() ?? null]),
+    d: tx.outputsData,
+  }), "utf8"));
+}

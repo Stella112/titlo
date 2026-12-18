@@ -19,6 +19,10 @@ export interface InvoiceRec {
   createdAt: string;
   expiresAt: string;
   holdDeadline?: string;
+  /** Cooling-off hold: settled together at the window end, or cancelled together on a return. */
+  cooling?: boolean;
+  /** Lender-signed day pass issued when a cooling-off hold is received (the asset runs while money is held). */
+  dayPass?: unknown;
   closedAt?: string;
   closeReason?: string;
 }
@@ -31,6 +35,8 @@ export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: 
 export interface TitleRec {
   sporeId: string; mintTx: string; depositOutPoint: { txHash: string; index: number }; depositShannons: string;
   lockArgs: string; releaseTx?: string; releasedAt?: string;
+  /** Agreed return (titlo-lock path b): deposit to buyer, title back to lender. */
+  returnRelease?: { buyerCell?: { txHash: string; index: number }; fundTx?: string; fingerprint?: string; txHash?: string; at?: string };
   /** Token deposit held in the deposit cell (tNGN base units), for tNGN agreements. */
   depositUdt?: string;
 }
@@ -67,6 +73,10 @@ export interface AgreementRec {
   onchain: OnchainRec;
   /** Absent = CKB (shannons). "tNGN" = tNGN (testnet xUDT) base units, 2 decimals. */
   currency?: "tNGN";
+  /** Cooling-off window in days from acceptance (default 7, max 7: below Fiber's 14-day hold limit). */
+  coolingOffDays?: number;
+  /** Set when the buyer returns the product: no further invoices. */
+  returnedAt?: string;
 }
 
 interface Data { version: 1; agreements: Record<string, AgreementRec> }

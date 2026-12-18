@@ -55,7 +55,7 @@ const hubPubkey = (await buyer.listChannels({})).channels.find((c) => channelSta
 
 // 1. lender creates agreement: N=10 units of 1 CKB, deposit 2 CKB, HP price 12 CKB
 const ag = await api("POST", "/agreements", L, {
-  asset_type: "bike", asset_description: "Test e-bike (testnet demo)", n: 10,
+  asset_type: "bike", asset_description: "Test e-bike (testnet demo)", n: 10, cooling_off_days: 0,
   unit_price: String(CKB), cash_price: String(10n * CKB), hp_price: String(12n * CKB), deposit: String(2n * CKB),
   buyer_pubkey: me.pubkey, buyer_lock_hash: buyerLockHash,
 });

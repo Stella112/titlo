@@ -160,6 +160,12 @@
                       "CKB",
                       "tNGN"
                     ]
+                  },
+                  "cooling_off_days": {
+                    "default": 7,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 7
                   }
                 },
                 "required": [
@@ -290,6 +296,148 @@
     "/agreements/{id}/statement": {
       "get": {
         "summary": "Hire-Purchase Act statement signed by the lender's CKB key: s.6 (paid / due and unpaid / to become payable), s.9 status (paid or tendered vs threshold), s.9(2) sum recoverable, receipts as evidence.",
+        "tags": [
+          "buyer"
+        ],
+        "x-access": "buyer",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{64}$"
+            },
+            "description": "Agreement id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agreements/{id}/passes": {
+      "get": {
+        "summary": "Lender-signed day passes for payments held in the cooling-off window (the asset runs while money is held).",
+        "tags": [
+          "buyer"
+        ],
+        "x-access": "buyer",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{64}$"
+            },
+            "description": "Agreement id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agreements/{id}/return/release": {
+      "get": {
+        "summary": "After a return: the co-signed titlo-lock tx (deposit to buyer, title to lender) for the buyer to sign.",
+        "tags": [
+          "buyer"
+        ],
+        "x-access": "buyer",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{64}$"
+            },
+            "description": "Agreement id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Submit the buyer-signed release tx {tx}; the lender signs and broadcasts it.",
         "tags": [
           "buyer"
         ],
@@ -959,7 +1107,6 @@
                     ]
                   },
                   "refund_units": {
-                    "default": 0,
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 2000

@@ -2,9 +2,10 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import {
   applyPaid, chainInvoiceParams, chainRoot, holdInvoiceParams, linkAt, markIssued, minUnits, newChainState,
   planHold, planInvoice, priceFor, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan,
+  MAX_FINAL_EXPIRY_DELTA_MS, MIN_FINAL_EXPIRY_DELTA_MS,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { acceptanceMessage, ccc, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
@@ -13,6 +14,11 @@ import type { EventType, Webhooks } from "./webhooks.js";
 const now = () => new Date().toISOString();
 /** Title custody (Phase 8): deposit cell holds max(deposit, this) so it covers its own occupied capacity (153 CKB). */
 const MIN_DEPOSIT_CELL = 160n * 100_000_000n;
+/** docs/product.md: cooling-off window, default 7 days (below Fiber's 14-day hold limit). */
+const COOLING_OFF_DAYS_DEFAULT = 7;
+const DAY_MS = 86_400_000;
+/** Cooling-off holds stay claimable this long after the window ends (auto-settle runs at the window end). */
+const COOLING_HOLD_MARGIN_MS = 12 * 3600 * 1000;
 /** Deposit cell for a token deposit: titlo-lock + xUDT type + 16-byte amount = 234 bytes occupied. */
 const TOKEN_DEPOSIT_CELL = 240n * 100_000_000n;
 /** Lender reclaim path (c) opens ~30 days (259,200 blocks) after the cells were created. */
@@ -35,6 +41,8 @@ export interface CreateAgreementInput {
   buyerPubkey?: string;
   buyerLockHash?: Hex32;
   currency?: "CKB" | "tNGN";
+  /** Cooling-off window in days (0–7, default 7). */
+  coolingOffDays?: number;
 }
 
 const ZERO32 = ("0x" + "00".repeat(32)) as Hex32;
@@ -116,7 +124,7 @@ export class TitloService {
 
   /** Mint the title Spore + deposit cell under titlo-lock once the buyer has accepted (CLAUDE.md 6.3). Idempotent. */
   private async maybeMintTitle(a: AgreementRec) {
-    if (!this.titleLock || a.onchain.title || !a.buyerAddress || !a.onchain.agreementTx || (a.onchain.titleAttempts ?? 0) >= 3) return;
+    if (!this.titleLock || a.returnedAt || a.onchain.title || !a.buyerAddress || !a.onchain.agreementTx || (a.onchain.titleAttempts ?? 0) >= 3) return;
     a.onchain.titleAttempts = (a.onchain.titleAttempts ?? 0) + 1;
     await this.store.save();
     const lock = await this.titleLockScript(a);
@@ -157,7 +165,7 @@ export class TitloService {
 
   private async maybeReleaseTitle(a: AgreementRec) {
     const t = a.onchain.title;
-    if (!t || t.releaseTx || a.chain.last < a.n || (a.onchain.releaseAttempts ?? 0) >= 3) return;
+    if (!t || t.releaseTx || a.returnedAt || a.chain.last < a.n || (a.onchain.releaseAttempts ?? 0) >= 3) return;
     a.onchain.releaseAttempts = (a.onchain.releaseAttempts ?? 0) + 1;
     try { await this.releaseTitle(a.id); } catch (e) { a.onchain.errors.push(`${now()} release title: ${(e as Error).message.slice(0, 200)}`); await this.store.save(); }
   }
@@ -274,6 +282,7 @@ export class TitloService {
       chain: newChainState(i.n), invoices: [], receipts: [], refunds: [], returns: [], tenders: [],
       onchain: { anchors: [], errors: [] },
       ...(i.currency === "tNGN" ? { currency: "tNGN" as const } : {}),
+      coolingOffDays: i.coolingOffDays ?? COOLING_OFF_DAYS_DEFAULT,
     };
     const buyerToken = randomBytes(24).toString("hex");
     a.buyerTokenHash = bytesToHex(createHash("sha256").update(buyerToken).digest()) as Hex32;
@@ -305,7 +314,7 @@ export class TitloService {
     const s9 = s9Status(this.statementInput(a));
     const isProtected = s9.reached;
     let next: number | null = null;
-    try { next = minUnits(a.chain); } catch { next = null; }
+    try { next = minUnits(this.planBase(a)); } catch { next = null; }
     return {
       agreement_id: a.id,
       network: "testnet",
@@ -325,6 +334,9 @@ export class TitloService {
       paid_or_tendered: s9.paid_or_tendered.toString(),
       percent_complete: s9.percent_of_hp_price,
       title_released: !!a.onchain.title?.releaseTx,
+      cooling_off: { days: a.coolingOffDays ?? 0, ends_at: new Date(this.coolingEnd(a)).toISOString(), active: this.inCooling(a) },
+      returned_at: a.returnedAt ?? null,
+      deposit_returned_tx: a.onchain.title?.returnRelease?.txHash ?? null,
       min_units_next_invoice: next,
       holds_pending: a.invoices.filter((x) => x.kind === "hold" && x.state === "Received").map((x) => ({ day: x.preimageIndex, payment_hash: x.paymentHash, deadline: x.holdDeadline })),
       completed: a.chain.last === a.n,
@@ -360,17 +372,28 @@ export class TitloService {
 
   async requestInvoice(id: string, units: number, kind: "normal" | "hold", holdSeconds = 86_400) {
     const a = this.must(id);
-    if (a.invoices.some((x) => x.kind === "hold" && x.state === "Received"))
-      throw new ApiError("hold_pending", "a held payment awaits the lender's settle/cancel decision");
+    if (a.returnedAt) throw new ApiError("invalid_input", "the product was returned; this agreement has ended", { returned_at: a.returnedAt });
+    // During the cooling-off window every payment is a hold (docs/product.md). Cooling-off holds stack: they are all
+    // settled together at the window end or all cancelled on a return, so their chain links never split.
+    const cooling = kind === "normal" && this.inCooling(a);
+    const blocked = () => {
+      const r = a.invoices.filter((x) => x.kind === "hold" && x.state === "Received");
+      return r.some((x) => !x.cooling) || (r.length > 0 && !cooling);
+    };
+    if (blocked()) throw new ApiError("hold_pending", "a held payment awaits the lender's settle/cancel decision");
     await this.retireOpen(a);
-    if (a.invoices.some((x) => x.kind === "hold" && x.state === "Received"))
-      throw new ApiError("hold_pending", "a held payment awaits the lender's settle/cancel decision");
-    const plan: InvoicePlan = kind === "hold" ? planHold(a.chain) : planInvoice(a.chain, units);
+    if (blocked()) throw new ApiError("hold_pending", "a held payment awaits the lender's settle/cancel decision");
+    const plan: InvoicePlan = kind === "hold" ? planHold(a.chain) : planInvoice(this.planBase(a), units);
     const seed = this.seed(a);
     const hash = await linkAt(seed, a.id, a.n, plan.hashIndex);
     const amount = priceFor(plan.units, BigInt(a.unitPrice));
     const description = `Titlo ${a.assetType} ${a.id.slice(0, 10)} units ${plan.hashIndex + 1}-${plan.preimageIndex} (testnet)`;
-    const params = kind === "hold"
+    const t0 = Date.now();
+    const coolDeadline = this.coolingEnd(a) + COOLING_HOLD_MARGIN_MS;
+    const params = cooling
+      ? holdInvoiceParams({ paymentHash: hash, amount, description: `${description} cooling-off hold`, expirySec: Math.ceil((coolDeadline - t0) / 1000),
+          finalExpiryDeltaMs: Math.min(MAX_FINAL_EXPIRY_DELTA_MS - DAY_MS, Math.max(MIN_FINAL_EXPIRY_DELTA_MS, coolDeadline - t0 + COOLING_HOLD_MARGIN_MS)), udtTypeScript: this.udtOf(a) })
+      : kind === "hold"
       ? holdInvoiceParams({ paymentHash: hash, amount, description, expirySec: holdSeconds, finalExpiryDeltaMs: HOLD_FINAL_EXPIRY_DELTA_MS, udtTypeScript: this.udtOf(a) })
       : await chainInvoiceParams({ preimage: await linkAt(seed, a.id, a.n, plan.preimageIndex), expectedPaymentHash: hash, amount, description, expirySec: NORMAL_INVOICE_EXPIRY_S, udtTypeScript: this.udtOf(a) });
     // Burn the hash before calling the node: if the RPC succeeds but we crash, we must never reuse it.
@@ -379,15 +402,25 @@ export class TitloService {
     const r = await this.fiber.newInvoice(params);
     if (r.invoice.data.payment_hash.toLowerCase() !== hash) throw new ApiError("hash_mismatch", "node returned a different payment hash");
     const t = Date.now();
-    const rec: InvoiceRec = {
-      paymentHash: hash, invoiceAddress: r.invoice_address, kind, units: plan.units, hashIndex: plan.hashIndex,
-      preimageIndex: plan.preimageIndex, amount: amount.toString(), state: "Open", createdAt: new Date(t).toISOString(),
-      expiresAt: new Date(t + (kind === "hold" ? holdSeconds : NORMAL_INVOICE_EXPIRY_S) * 1000).toISOString(),
-      ...(kind === "hold" ? { holdDeadline: new Date(t + holdSeconds * 1000).toISOString() } : {}),
-    };
+    const rec: InvoiceRec = cooling
+      ? {
+          paymentHash: hash, invoiceAddress: r.invoice_address, kind: "hold", cooling: true, units: plan.units, hashIndex: plan.hashIndex,
+          preimageIndex: plan.preimageIndex, amount: amount.toString(), state: "Open", createdAt: new Date(t).toISOString(),
+          expiresAt: new Date(coolDeadline).toISOString(), holdDeadline: new Date(coolDeadline).toISOString(),
+        }
+      : {
+          paymentHash: hash, invoiceAddress: r.invoice_address, kind, units: plan.units, hashIndex: plan.hashIndex,
+          preimageIndex: plan.preimageIndex, amount: amount.toString(), state: "Open", createdAt: new Date(t).toISOString(),
+          expiresAt: new Date(t + (kind === "hold" ? holdSeconds : NORMAL_INVOICE_EXPIRY_S) * 1000).toISOString(),
+          ...(kind === "hold" ? { holdDeadline: new Date(t + holdSeconds * 1000).toISOString() } : {}),
+        };
     a.invoices.push(rec);
     await this.store.save();
-    return { invoice: r.invoice_address, payment_hash: hash, amount: rec.amount, units: plan.units, kind, link_index: plan.preimageIndex, expires_at: rec.expiresAt, hold_deadline: rec.holdDeadline, network: "testnet" };
+    return {
+      invoice: r.invoice_address, payment_hash: hash, amount: rec.amount, units: plan.units, kind: rec.kind, link_index: plan.preimageIndex,
+      expires_at: rec.expiresAt, hold_deadline: rec.holdDeadline, network: "testnet",
+      ...(cooling ? { cooling_off: true, cooling_off_ends_at: new Date(this.coolingEnd(a)).toISOString() } : {}),
+    };
   }
 
   private findHold(a: AgreementRec, day: number) {
@@ -402,6 +435,15 @@ export class TitloService {
   async settleHold(id: string, day: number) {
     const a = this.must(id);
     const h = this.findHold(a, day);
+    // Cooling-off holds settle in chain order: every earlier held link first.
+    if (h.cooling) {
+      for (const x of this.coolingHolds(a).filter((x) => x.preimageIndex < day)) await this.settleOne(a, x);
+    }
+    return this.settleOne(a, h);
+  }
+
+  private async settleOne(a: AgreementRec, h: InvoiceRec) {
+    const day = h.preimageIndex;
     if (h.holdDeadline && Date.parse(h.holdDeadline) < Date.now()) throw new ApiError("hold_expired", "hold deadline passed; it is being refunded");
     await this.fiber.settleInvoice(h.paymentHash, await linkAt(this.seed(a), a.id, a.n, h.preimageIndex));
     await this.waitInvoice(a, h, ["Paid"]);
@@ -411,6 +453,8 @@ export class TitloService {
   async cancelHold(id: string, day: number, reason = "lender_cancel") {
     const a = this.must(id);
     const h = this.findHold(a, day);
+    // A later cooling-off link would reveal this one, so cancelling a cooling-off hold cancels every later one too.
+    if (h.cooling) for (const x of this.coolingHolds(a).filter((x) => x.preimageIndex > day).reverse()) await this.cancelReceivedHold(a, x, reason);
     await this.cancelReceivedHold(a, h, reason);
     return { day, payment_hash: h.paymentHash, state: h.state, refund: "automatic (held payment released back to buyer)" };
   }
@@ -423,10 +467,22 @@ export class TitloService {
     this.emit(reason === "hold_expired" ? "hold.expired" : "hold.cancelled", a, { day: h.preimageIndex, payment_hash: h.paymentHash, amount: h.amount, reason });
   }
 
-  async requestReturn(id: string, reason: string, refundUnits: number) {
+  async requestReturn(id: string, reason: string, refundUnitsIn?: number) {
     const a = this.must(id);
+    const inWindow = this.inCooling(a);
+    // After the window: units paid minus fair use (one unit per day used), unless a count is given.
+    const fairUse = Math.max(0, Math.ceil((Date.now() - Date.parse(a.acceptance?.at ?? a.createdAt)) / DAY_MS));
+    const refundUnits = refundUnitsIn ?? (inWindow ? 0 : Math.max(0, a.chain.last - fairUse));
+    {
+      const paid = a.receipts.reduce((s, r) => s + BigInt(r.amount), 0n);
+      const already = a.refunds.filter((r) => r.kind === "keysend" && r.status === "Success").reduce((s, r) => s + BigInt(r.amount), 0n);
+      if (refundUnits > 0 && priceFor(refundUnits, BigInt(a.unitPrice)) > paid - already)
+        throw new ApiError("limit_exceeded", "refund exceeds amount paid", { paid: (paid - already).toString() });
+    }
+    if (a.returnedAt) throw new ApiError("invalid_input", "already returned", { returned_at: a.returnedAt });
+    await this.retireOpen(a);
     const cancelled: Hex32[] = [];
-    for (const h of a.invoices.filter((x) => x.kind === "hold" && x.state === "Received")) {
+    for (const h of a.invoices.filter((x) => x.kind === "hold" && x.state === "Received").sort((x, y) => y.preimageIndex - x.preimageIndex)) {
       await this.cancelReceivedHold(a, h, `return:${reason}`);
       cancelled.push(h.paymentHash);
     }
@@ -444,6 +500,7 @@ export class TitloService {
       ret.status = k.status === "Success" ? "refunded" : `refund_${k.status.toLowerCase()}`;
     }
     a.returns.push(ret);
+    a.returnedAt = now();
     await this.store.save();
     this.emit("return.requested", a, { return_id: ret.id, reason, refund_amount: ret.refundAmount, holds_cancelled: cancelled.length, status: ret.status });
     const w = await this.chainWrite("return", {
@@ -452,7 +509,75 @@ export class TitloService {
     });
     ret.txHash = w.txHash;
     await this.store.save();
-    return ret;
+    const t = a.onchain.title;
+    return {
+      ...ret, in_cooling_off: inWindow, fair_use_units: inWindow ? 0 : Math.min(fairUse, a.chain.last),
+      deposit: t && !t.releaseTx ? "release needs the buyer's signature: GET then POST /agreements/{id}/return/release" : t?.releaseTx ? "already released" : "no deposit cell",
+    };
+  }
+
+  /**
+   * Agreed return (titlo-lock path b): build the co-signed tx that sends the deposit to the buyer and the title Spore
+   * back to the lender. The lender first funds a small cell to the buyer's lock (JoyID accounts usually hold none)
+   * and reserves a lender cell; both go in as inputs so both locks sign.
+   */
+  async returnReleaseTx(id: string) {
+    const a = this.must(id);
+    const t = a.onchain.title;
+    if (!a.returnedAt) throw new ApiError("invalid_input", "no return recorded for this agreement");
+    if (!t || t.releaseTx) throw new ApiError("invalid_input", "no deposit cell under titlo-lock");
+    if (t.returnRelease?.txHash) return { already: true, tx_hash: t.returnRelease.txHash };
+    if (!a.buyerAddress || !this.titleLock) throw new ApiError("invalid_input", "buyer address or titlo-lock unknown");
+    const buyerLock = (await ccc.Address.fromString(a.buyerAddress, this.ckb.client)).script;
+    return this.chainTask("return release", async () => {
+      const rr = (t.returnRelease ??= {});
+      if (!rr.buyerCell) {
+        const lenderLock = (await this.ckb.getRecommendedAddressObj()).script;
+        const fund = ccc.Transaction.from({
+          outputs: [{ lock: buyerLock, capacity: 100n * 100_000_000n }, { lock: lenderLock, capacity: 250n * 100_000_000n }],
+          // the lender cell carries data so ordinary capacity collection never spends it before the buyer signs
+          outputsData: ["0x", ccc.hexFrom(ccc.bytesFrom("titlo-return", "utf8"))],
+        });
+        await fund.completeInputsByCapacity(this.ckb);
+        await fund.completeFeeBy(this.ckb);
+        const h = await this.ckb.sendTransaction(fund);
+        await waitCommitted(this.ckb.client, h, 300_000);
+        rr.fundTx = h;
+        rr.buyerCell = { txHash: h, index: 0 };
+        await this.store.save();
+      }
+      const tx = await buildCoRelease(this.ckb, {
+        deployment: this.titleLock!, sporeId: t.sporeId, depositOutPoint: t.depositOutPoint, buyerLock,
+        buyerCell: rr.buyerCell, lenderCell: { txHash: rr.fundTx!, index: 1 },
+      });
+      rr.fingerprint = coReleaseFingerprint(tx);
+      await this.store.save();
+      return {
+        tx: JSON.parse(tx.stringify()), fund_tx: rr.fundTx, network: "testnet",
+        summary: { deposit_to: a.buyerAddress, title_spore_to: "lender (product returned)", buyer_cell_returned: "100 CKB (testnet) back to the buyer" },
+      };
+    });
+  }
+
+  /** Buyer-signed co-release tx: check it is the one we built, add the lender's signature, broadcast. */
+  async submitReturnRelease(id: string, txLike: unknown) {
+    const a = this.must(id);
+    const rr = a.onchain.title?.returnRelease;
+    if (!rr?.fingerprint) throw new ApiError("invalid_input", "request the release transaction first");
+    if (rr.txHash) return { already: true, tx_hash: rr.txHash };
+    let tx: ccc.Transaction;
+    try { tx = ccc.Transaction.from(txLike as ccc.TransactionLike); } catch { throw new ApiError("invalid_input", "not a transaction"); }
+    if (coReleaseFingerprint(tx) !== rr.fingerprint) throw new ApiError("invalid_input", "the transaction's inputs or outputs were changed");
+    const signed = await this.ckb.signOnlyTransaction(tx);
+    let h: string;
+    try { h = await this.ckb.client.sendTransaction(signed); }
+    catch (e) { throw new ApiError("invalid_input", `CKB rejected the transaction: ${(e as Error).message.slice(0, 300)}`); }
+    await waitCommitted(this.ckb.client, h, 300_000);
+    rr.txHash = h;
+    rr.at = now();
+    await this.store.save();
+    this.emit("title.released", a, { mode: "return", tx: h, deposit_to: a.buyerAddress, title_to: "lender" });
+    return { tx_hash: h, explorer: `${EXPLORER}${h}` };
   }
 
   /** Keysend to the buyer's registered Fiber node with Titlo custom_records; waits up to 60 s for a final status. */
@@ -664,6 +789,32 @@ export class TitloService {
     return { pass, grace_days_used: used + days, grace_days_max: GRACE_DAYS_MAX };
   }
 
+  coolingEnd(a: AgreementRec) {
+    return Date.parse(a.acceptance?.at ?? a.createdAt) + (a.coolingOffDays ?? 0) * DAY_MS;
+  }
+  inCooling(a: AgreementRec, at = Date.now()) { return !a.returnedAt && at < this.coolingEnd(a); }
+  /** Received cooling-off holds in chain order. */
+  private coolingHolds(a: AgreementRec) {
+    return a.invoices.filter((x) => x.cooling && x.kind === "hold" && x.state === "Received").sort((x, y) => x.preimageIndex - y.preimageIndex);
+  }
+  /** Chain state to plan the next invoice from: links held in cooling-off count as taken. */
+  private planBase(a: AgreementRec) {
+    const held = this.coolingHolds(a).reduce((s, x) => s + x.units, 0);
+    return { ...a.chain, last: a.chain.last + held };
+  }
+  /** The asset runs while money is held: a lender-signed day pass per received cooling-off hold (max 7 days each). */
+  private async coolingPass(a: AgreementRec, inv: InvoiceRec) {
+    const prev = a.invoices.filter((x) => x.cooling && x.dayPass).map((x) => (x.dayPass as { valid_until: number }).valid_until);
+    const from = Math.max(Date.now(), ...prev);
+    const days = Math.min(7, inv.units);
+    return signDayPass(this.ckb, { agreement_id: a.id, pass_id: randomUUID(), days, valid_from: from, valid_until: from + days * DAY_MS, reason: `cooling-off hold, links ${inv.hashIndex + 1}-${inv.preimageIndex}` });
+  }
+  /** Buyer: day passes for held (not yet settled) cooling-off payments. */
+  passes(id: string) {
+    const a = this.must(id);
+    return { passes: a.invoices.filter((x) => x.cooling && x.dayPass).map((x) => ({ day: x.preimageIndex, units: x.units, state: x.state, pass: x.dayPass })) };
+  }
+
   private close(inv: InvoiceRec, state: InvoiceRec["state"], reason: string) {
     inv.state = state;
     inv.closedAt = now();
@@ -682,6 +833,7 @@ export class TitloService {
       if (inv.kind === "hold") this.emit("hold.settled", a, { day: inv.preimageIndex, payment_hash: inv.paymentHash, amount: inv.amount });
     } else if (status === "Received") {
       inv.state = "Received";
+      if (inv.cooling && !inv.dayPass) inv.dayPass = await this.coolingPass(a, inv);
     } else {
       this.close(inv, status, status.toLowerCase());
     }
@@ -702,6 +854,11 @@ export class TitloService {
     for (const a of this.store.all()) {
       try { await this.maybeProtect(a); } catch (e) { console.error(`protect ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       try { await this.maybeMintTitle(a); await this.maybeReleaseTitle(a); } catch (e) { console.error(`title ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
+      // Cooling-off window over and no return: the product is fine, so the held days are settled (docs/product.md).
+      try {
+        const held = this.coolingHolds(a);
+        if (!a.returnedAt && held.length && Date.now() >= this.coolingEnd(a)) await this.settleHold(a.id, held[held.length - 1]!.preimageIndex);
+      } catch (e) { console.error(`cooling settle ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       for (const inv of a.invoices.filter((x) => x.state === "Open" || x.state === "Received")) {
         try {
           await this.refreshInvoice(a, inv);

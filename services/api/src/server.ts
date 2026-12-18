@@ -24,13 +24,15 @@ export const schemas = {
     buyer_lock_hash: hex32.optional(),
     /** Pricing unit. CKB = shannons (default). tNGN = tNGN (testnet xUDT) base units, 100 = 1 tNGN. */
     currency: z.enum(["CKB", "tNGN"]).default("CKB"),
+    /** Cooling-off window (days from acceptance; payments in it are holds). 0 disables it. Decimals allowed for demos. */
+    cooling_off_days: z.number().min(0).max(7).default(7),
   }),
   accept: z.object({ address: z.string().min(10).max(200), signature: z.string().min(2).max(4000), identity: z.string().min(2).max(2000), sign_type: z.string().min(1).max(40) }),
   node: z.object({ node_pubkey: pubkey }),
   nodeFunding: z.object({ address: z.string().min(10).max(200) }),
   grace: z.object({ days: z.number().int().min(1).max(3).default(1), reason: z.string().min(1).max(120) }),
   invoice: z.object({ units: z.number().int().min(1).max(2000).default(1), kind: z.enum(["normal", "hold"]).default("normal"), hold_seconds: z.number().int().min(60).max(14 * 86400).optional() }),
-  ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).default(0) }),
+  ret: z.object({ reason: z.enum(["faulty_product", "cooling_off", "lender_downtime", "other"]), refund_units: z.number().int().min(0).max(2000).optional() }),
   tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
   verify: z.object({ agreement_id: hex32, link: hex32, j: z.number().int().min(0) }),
   release: z.object({ link: hex32.optional() }),
@@ -82,7 +84,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     const b = parse(schemas.createAgreement, req.body);
     const a = await svc.createAgreement({
       assetType: b.asset_type, assetDescription: b.asset_description, n: b.n, unitPrice: b.unit_price,
-      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash, currency: b.currency,
+      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash, currency: b.currency, coolingOffDays: b.cooling_off_days,
     });
     reply.status(201);
     // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.
@@ -176,6 +178,14 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
   });
   app.get(`${P}/webhooks`, { preHandler: auth("lender") }, async () => ({ webhooks: webhooks.list(), deliveries: webhooks.deliveries() }));
   app.delete(`${P}/webhooks/:wid`, { preHandler: auth("lender") }, async (req) => webhooks.remove(String((req.params as { wid: string }).wid)));
+  app.get(`${P}/agreements/:id/passes`, { preHandler: auth("buyer") }, async (req) => svc.passes(parse(schemas.idParam, req.params).id));
+  app.get(`${P}/agreements/:id/return/release`, { preHandler: auth("buyer") }, async (req) => svc.returnReleaseTx(parse(schemas.idParam, req.params).id));
+  app.post(`${P}/agreements/:id/return/release`, { preHandler: auth("buyer") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const b = req.body as { tx?: unknown } | undefined;
+    if (!b?.tx) throw new ApiError("invalid_input", "body must be { tx } signed by the buyer");
+    return svc.submitReturnRelease(id, b.tx);
+  });
   app.post(`${P}/agreements/:id/returns`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.ret, req.body);

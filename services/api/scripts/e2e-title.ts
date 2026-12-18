@@ -33,7 +33,7 @@ const buyerLock = (await buyerKey.getRecommendedAddressObj()).script;
 const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247");
 
 const ag = await api("POST", "/agreements", L, {
-  asset_type: "bike", asset_description: "Test motorbike (title flow, testnet)", n: 2,
+  asset_type: "bike", asset_description: "Test motorbike (title flow, testnet)", n: 2, cooling_off_days: 0,
   unit_price: String(CKB), cash_price: String(2n * CKB), hp_price: String(3n * CKB), deposit: String(CKB),
 });
 const tok = ag.buyer_token as string;
