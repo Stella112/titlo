@@ -26,6 +26,8 @@ if (existsSync(lockFileV2)) svc.titleLockV2 = JSON.parse(readFileSync(lockFileV2
 const tngnFile = process.env.TNGN_FILE ?? "/opt/titlo/data/tngn.json";
 if (existsSync(tngnFile)) svc.tngn = JSON.parse(readFileSync(tngnFile, "utf8")).script;
 svc.demoLimits = demoLimitsFromEnv(process.env);
+// Simulated POS agent: Titlo's own test node pays demo invoices (real Fiber testnet payment, pretend cash).
+if (process.env.AGENT_RPC_URL) svc.agent = new FiberClient(process.env.AGENT_RPC_URL);
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.
@@ -49,6 +51,9 @@ await audit.load();
 const webhooks = new Webhooks(process.env.WEBHOOKS_FILE ?? `${dataDir}/webhooks.json`);
 await webhooks.load();
 svc.webhooks = webhooks;
+const anchorAudit = () => svc.anchorAudit(audit.head()).catch((e: Error) => console.error(`audit anchor: ${e.message}`));
+setInterval(anchorAudit, 3_600_000);
+setTimeout(anchorAudit, 120_000);
 
-const app = buildServer(svc, { buyer: cfg.bearerBuyer }, audit, webhooks, new ContractAuditor(process.env.FORTYTWO_API_KEY));
+const app = buildServer(svc, { buyer: cfg.bearerBuyer, scheme: process.env.API_BEARER_SCHEME }, audit, webhooks, new ContractAuditor(process.env.FORTYTWO_API_KEY));
 await app.listen({ port: cfg.port, host: cfg.host });

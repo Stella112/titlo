@@ -41,6 +41,10 @@ export interface RefundRec { kind: "hold_cancel" | "keysend" | "rebate"; payment
   units?: number }
 export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string; txHash?: string }
 export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32; txHash?: string }
+export interface GraceRequest { id: string; days: number; reason: string; at: string; status: "pending" | "approved" | "declined"; decidedAt?: string; pass?: unknown }
+/** Buyer-made share link: only the token's hash is stored. */
+export interface ShareRec { id: string; tokenHash: string; scope: "summary" | "full"; expiresAt: string; at: string; revokedAt?: string }
+export interface DisputeRec { id: string; reason: string; at: string; recordHash: Hex32; txHash?: string }
 export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: string; at: string }
 export interface TitleRec {
   sporeId: string; mintTx: string; depositOutPoint: { txHash: string; index: number }; depositShannons: string;
@@ -80,6 +84,13 @@ export interface AgreementRec {
   returns: ReturnRec[];
   tenders: TenderRec[];
   grace?: { passId: string; days: number; reason: string; at: string }[];
+  graceRequests?: GraceRequest[];
+  shares?: ShareRec[];
+  disputes?: DisputeRec[];
+  /** Union or government scheme this agreement belongs to (only totals are shown to it). */
+  schemeId?: string;
+  /** Demo only: hash of the visitor's lender-side key, valid for this one agreement. */
+  lenderTokenHash?: Hex32;
   onchain: OnchainRec;
   /** Absent = CKB (shannons). "tNGN" = tNGN (testnet xUDT) base units, 2 decimals. */
   currency?: "tNGN";
@@ -99,7 +110,8 @@ export interface AgreementRec {
   log?: import("@titlo/ckb").SignedReceiptEvent[];
 }
 
-interface Data { version: 1; agreements: Record<string, AgreementRec> }
+export interface IdemRec { at: number; bodyHash: string; status: number; enc: string }
+interface Data { version: 1; agreements: Record<string, AgreementRec>; idem?: Record<string, IdemRec>; auditAnchor?: { at: number; head: string; txHash: string } }
 
 export class Store {
   private data: Data = { version: 1, agreements: {} };
@@ -131,6 +143,19 @@ export class Store {
   get(id: string): AgreementRec | undefined { return this.data.agreements[id.toLowerCase()]; }
   all(): AgreementRec[] { return Object.values(this.data.agreements); }
   put(a: AgreementRec) { this.data.agreements[a.id] = a; }
+
+  /** Saved replies for repeated writes, kept 24 hours and encrypted: a reply can hold a buyer key. */
+  idemGet(k: string) { const r = this.data.idem?.[k]; return r && Date.now() - r.at < 86_400_000 ? r : undefined; }
+  idemPut(k: string, r: IdemRec) {
+    const m = (this.data.idem ??= {});
+    for (const [x, v] of Object.entries(m)) if (Date.now() - v.at > 86_400_000) delete m[x];
+    m[k] = r;
+    return this.save();
+  }
+  get auditAnchor() { return this.data.auditAnchor; }
+  set auditAnchor(v) { this.data.auditAnchor = v; }
+  encryptText(s: string) { return this.encryptSeed(("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex32); }
+  decryptText(s: string) { return Buffer.from(this.decryptSeed(s).slice(2), "hex").toString("utf8"); }
 
   encryptSeed(seed: Hex32): string {
     const iv = randomBytes(12);

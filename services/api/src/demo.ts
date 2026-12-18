@@ -18,7 +18,7 @@ const CKB = 100_000_000n;
 export function demoLimitsFromEnv(env: Record<string, string | undefined>): DemoLimits {
   return {
     perDay: Number(env.DEMO_PER_DAY ?? 20), perAddress: Number(env.DEMO_PER_ADDRESS ?? 5),
-    walletFloor: BigInt(env.DEMO_WALLET_FLOOR_CKB ?? 20_000) * CKB, reserve: BigInt(env.DEMO_RESERVE_CKB ?? 5_500) * CKB,
+    walletFloor: BigInt(env.DEMO_WALLET_FLOOR_CKB ?? 20_000) * CKB, reserve: BigInt(env.DEMO_RESERVE_CKB ?? 6_000) * CKB,
   };
 }
 

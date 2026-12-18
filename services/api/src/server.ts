@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { verifyLink } from "@titlo/core";
 import { verifyStatement } from "@titlo/ckb";
 import { clientAddress } from "./demo.js";
+import { BUYER_TOPICS } from "./assist.js";
+import { LANG_NAME, LANGUAGES } from "./rights.js";
 import { MAX_CONTRACT_CHARS, type ContractAuditor } from "./ai.js";
 import { ApiError, toEnvelope } from "./errors.js";
-import type { TitloService } from "./service.js";
+import { DEMO_SCHEME, type TitloService } from "./service.js";
 import type { Audit, LenderKey } from "./audit.js";
 import { EVENT_TYPES, type Webhooks } from "./webhooks.js";
 
@@ -28,6 +31,8 @@ export const schemas = {
     currency: z.enum(["CKB", "tNGN"]).default("CKB"),
     /** Cooling-off window (days from acceptance; payments in it are holds). 0 disables it. Decimals allowed for demos. */
     cooling_off_days: z.number().min(0).max(7).default(7),
+    /** Union or government scheme (it sees totals only). */
+    scheme_id: z.string().regex(/^[a-z0-9-]{3,40}$/).optional(),
   }),
   accept: z.object({ address: z.string().min(10).max(200), signature: z.string().min(2).max(4000), identity: z.string().min(2).max(2000), sign_type: z.string().min(1).max(40) }),
   node: z.object({ node_pubkey: pubkey }),
@@ -44,21 +49,39 @@ export const schemas = {
   holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
   demo: z.object({ asset: z.enum(["bike", "solar"]).default("bike") }),
   solarCode: z.object({ code: z.string().trim().min(1).max(20) }),
-  contractCheck: z.object({ text: z.string().min(80, "paste the whole contract").max(MAX_CONTRACT_CHARS) }),
+  contractCheck: z.union([z.object({ text: z.string().min(80, "paste the whole contract").max(MAX_CONTRACT_CHARS) }), z.object({ agreement_id: hex32 })]),
+  rightsPack: z.object({ language: z.enum(LANGUAGES).default("en") }),
+  dispute: z.object({ reason: z.string().trim().min(5).max(500) }),
+  assist: z.object({ topic: z.enum(BUYER_TOPICS), language: z.enum(LANGUAGES).default("en"), earnings_per_day: amount.optional(), costs_per_day: amount.optional(), days: z.number().int().min(1).max(3).optional(), reason: z.string().trim().max(200).optional() }),
+  risk: z.object({ language: z.enum(LANGUAGES).default("en") }),
+  share: z.object({ scope: z.enum(["summary", "full"]).default("summary"), expires_days: z.number().int().min(1).max(90).default(7) }),
+  openShare: z.object({ token: z.string().regex(/^[0-9a-f]{48}$/) }),
+  shareParams: z.object({ id: hex32, sid: z.string().uuid() }),
+  graceParams: z.object({ id: hex32, gid: z.string().uuid() }),
+  hashParam: z.object({ hash: hex32 }),
+  agentPay: z.object({ payment_hash: hex32 }),
+  schemeParam: z.object({ sid: z.string().regex(/^[a-z0-9-]{3,40}$/) }),
   idParam: z.object({ id: hex32 }),
 };
 
 type Role = "public" | "buyer" | "lender";
 
-export function buildServer(svc: TitloService, tokens: { buyer: string }, audit: Audit, webhooks: Webhooks, auditor?: ContractAuditor) {
+export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?: string }, audit: Audit, webhooks: Webhooks, auditor?: ContractAuditor) {
   const app = Fastify({ logger: { level: "info", redact: ["req.headers.authorization"] } });
+
+  /** A demo visitor's lender key works only on its own agreement, and on the few list routes that filter by it. */
+  const lenderKey = (tok: string, id: string | undefined, listRoute = false): LenderKey | undefined => {
+    const k = audit.keyFor(tok) ?? (tok ? svc.demoLenderKey(tok) : undefined);
+    return !k?.only || k.only === id || (!id && listRoute) ? k : undefined;
+  };
+  const demoOk = { config: { demoKeyOk: true } };
 
   const auth = (role: Role) => async (req: FastifyRequest) => {
     if (role === "public") return;
     const h = req.headers.authorization ?? "";
     const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
     const id = (req.params as { id?: string } | undefined)?.id?.toLowerCase();
-    const lk = audit.keyFor(tok);
+    const lk = lenderKey(tok, id, !!(req.routeOptions.config as { demoKeyOk?: boolean }).demoKeyOk);
     if (lk) (req as FastifyRequest & { lenderKey?: LenderKey }).lenderKey = lk;
     const ok = role === "lender" ? !!lk
       : tok === tokens.buyer || !!lk || (!!id && svc.buyerTokenOk(id, tok));
@@ -78,18 +101,52 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
   app.setNotFoundHandler((_req, reply) => reply.status(404).send({ error: { code: "not_found", message: "route not found" } }));
 
   const P = "/api/v1";
+  /** Sharing, disputes and personal AI help belong to the buyer: a lender key is not enough. */
+  const buyerOnly = (req: FastifyRequest) => {
+    const { id } = parse(schemas.idParam, req.params), tok = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+    if (tok !== tokens.buyer && !svc.buyerTokenOk(id, tok)) throw new ApiError("not_authorised", "only the buyer can do this");
+    return id;
+  };
   const keyOf = (req: FastifyRequest) => {
     const k = (req as FastifyRequest & { lenderKey?: LenderKey }).lenderKey;
     if (!k) throw new ApiError("not_authorised", "lender key required");
     return k;
   };
+  // Repeat-safe writes: the same Idempotency-Key from the same caller gets the first reply again, and nothing runs twice.
+  type Idem = { key: string; bodyHash: string; done: () => void };
+  const busyKeys = new Map<string, Promise<void>>();
+  const idemOf = new WeakMap<FastifyRequest, Idem>();
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  app.addHook("preHandler", async (req, reply) => {
+    const k = req.headers["idempotency-key"];
+    if (k === undefined || (req.method !== "POST" && req.method !== "DELETE")) return;
+    if (typeof k !== "string" || !/^[\w-]{8,100}$/.test(k)) throw new ApiError("invalid_input", "Idempotency-Key must be 8 to 100 letters, digits, - or _");
+    const key = sha(`${req.headers.authorization ?? clientAddress(req.headers["x-forwarded-for"], req.ip)}|${req.method}|${req.url}|${k}`), bodyHash = sha(JSON.stringify(req.body ?? null));
+    while (busyKeys.has(key)) await busyKeys.get(key);
+    const hit = svc.replies.idemGet(key);
+    if (hit) {
+      if (hit.bodyHash !== bodyHash) throw new ApiError("invalid_input", "this Idempotency-Key was already used with a different request");
+      return reply.status(hit.status).header("idempotent-replay", "true").type("application/json; charset=utf-8").send(svc.replies.decryptText(hit.enc));
+    }
+    let done = () => {};
+    busyKeys.set(key, new Promise<void>((r) => { done = () => { busyKeys.delete(key); r(); }; }));
+    idemOf.set(req, { key, bodyHash, done });
+  });
+  app.addHook("onSend", async (req, reply, payload) => {
+    const i = idemOf.get(req);
+    if (i && reply.statusCode < 400 && typeof payload === "string") await svc.replies.idemPut(i.key, { at: Date.now(), bodyHash: i.bodyHash, status: reply.statusCode, enc: svc.replies.encryptText(payload) });
+    i?.done();
+    return payload;
+  });
+  app.addHook("onRequestAbort", async (req) => { idemOf.get(req)?.done(); });
+
   app.get("/healthz", async () => ({ ok: true, network: "testnet" }));
 
   app.post(`${P}/agreements`, { preHandler: auth("lender") }, async (req, reply) => {
     const b = parse(schemas.createAgreement, req.body);
     const a = await svc.createAgreement({
       assetType: b.asset_type, assetDescription: b.asset_description, n: b.n, unitPrice: b.unit_price,
-      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash, currency: b.currency, coolingOffDays: b.cooling_off_days,
+      cashPrice: b.cash_price, hpPrice: b.hp_price, deposit: b.deposit, buyerPubkey: b.buyer_pubkey, buyerLockHash: b.buyer_lock_hash, schemeId: b.scheme_id, currency: b.currency, coolingOffDays: b.cooling_off_days,
     });
     reply.status(201);
     // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.
@@ -100,7 +157,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     const b = parse(schemas.contractCheck, req.body);
     if (!auditor) throw new ApiError("not_found", "the contract checker is switched off");
     reply.header("cache-control", "no-store");
-    return auditor.audit(b.text, clientAddress(req.headers["x-forwarded-for"], req.ip));
+    return auditor.audit("text" in b ? b.text : svc.contractText(b.agreement_id), clientAddress(req.headers["x-forwarded-for"], req.ip));
   });
   // Public: one fresh testnet demo agreement per click, capped per day, per address and by the wallet floor (demo.ts).
   app.post(`${P}/demo/agreements`, { preHandler: auth("public") }, async (req, reply) => {
@@ -142,7 +199,53 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     return { ...(await verifyStatement(b as any, lenderPubkey)), lender_pubkey: lenderPubkey };
   });
   app.get(`${P}/agreements/:id/statement`, { preHandler: auth("buyer") }, async (req) => svc.statement(parse(schemas.idParam, req.params).id));
-  app.post(`${P}/agreements/:id/share`, { preHandler: auth("buyer") }, async (req) => svc.share(parse(schemas.idParam, req.params).id));
+  // Sharing is the buyer's choice: a link that expires, shows a summary unless the buyer picks "full", and can be withdrawn.
+  app.post(`${P}/agreements/:id/share`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const b = parse(schemas.share, req.body);
+    reply.header("cache-control", "no-store");
+    return svc.createShare(buyerOnly(req), b.scope, b.expires_days);
+  });
+  app.get(`${P}/agreements/:id/shares`, { preHandler: auth("buyer") }, async (req) => svc.shares(buyerOnly(req)));
+  app.delete(`${P}/agreements/:id/shares/:sid`, { preHandler: auth("buyer") }, async (req) => { buyerOnly(req); const { id, sid } = parse(schemas.shareParams, req.params); return svc.revokeShare(id, sid); });
+  app.post(`${P}/shared`, { preHandler: auth("public") }, async (req, reply) => { reply.header("cache-control", "no-store"); return svc.openShare(parse(schemas.openShare, req.body).token); });
+
+  app.post(`${P}/agreements/:id/rights-pack`, { preHandler: auth("buyer") }, async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    return svc.rightsPack(parse(schemas.idParam, req.params).id, parse(schemas.rightsPack, req.body).language);
+  });
+  app.post(`${P}/agreements/:id/disputes`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const id = buyerOnly(req), b = parse(schemas.dispute, req.body);
+    reply.status(201);
+    return svc.locks.run(id, () => svc.openDispute(id, b.reason));
+  });
+  const ai = () => { if (!auditor) throw new ApiError("not_found", "the AI helper is switched off"); return auditor; };
+  app.post(`${P}/agreements/:id/assist`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const id = buyerOnly(req), b = parse(schemas.assist, req.body);
+    reply.header("cache-control", "no-store");
+    const facts = await svc.assistFacts(id, b.topic, { earnings: b.earnings_per_day, costs: b.costs_per_day, days: b.days, reason: b.reason });
+    return ai().write(b.topic, facts, LANG_NAME[b.language], clientAddress(req.headers["x-forwarded-for"], req.ip));
+  });
+  app.post(`${P}/agreements/:id/risk`, { preHandler: auth("lender") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params), b = parse(schemas.risk, req.body);
+    reply.header("cache-control", "no-store");
+    return ai().write("lender_risk", await svc.assistFacts(id, "lender_risk", {}), LANG_NAME[b.language], clientAddress(req.headers["x-forwarded-for"], req.ip));
+  });
+  for (const decision of ["approve", "decline"] as const)
+    app.post(`${P}/agreements/:id/grace/:gid/${decision}`, { preHandler: auth("lender") }, async (req) => {
+      const { id, gid } = parse(schemas.graceParams, req.params);
+      return svc.locks.run(id, () => svc.decideGrace(id, gid, decision === "approve"));
+    });
+
+  // Someone else pays: the payment hash comes from the invoice the buyer shared.
+  app.get(`${P}/invoices/:hash`, { preHandler: auth("public") }, async (req) => svc.invoiceView(parse(schemas.hashParam, req.params).hash));
+  app.post(`${P}/agent/pay`, { preHandler: auth("public") }, async (req) => svc.agentPay(parse(schemas.agentPay, req.body).payment_hash));
+
+  app.get(`${P}/schemes/:sid/summary`, { preHandler: auth("public") }, async (req) => {
+    const { sid } = parse(schemas.schemeParam, req.params);
+    const tok = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+    if (sid !== DEMO_SCHEME && !audit.keyFor(tok) && !(tokens.scheme && tok === tokens.scheme)) throw new ApiError("not_authorised", "scheme token required");
+    return svc.schemeSummary(sid);
+  });
   // Public: the chain (titlo-lock) only accepts the true x_N and only pays out to the buyer's lock.
   app.post(`${P}/agreements/:id/release`, { preHandler: auth("public") }, async (req) => {
     const { id } = parse(schemas.idParam, req.params);
@@ -156,7 +259,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     // Buyer (link token) and lender see the full record; everyone else only terms, progress and on-chain refs.
     const h = req.headers.authorization ?? "";
     const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
-    const privileged = !!tok && (tok === tokens.buyer || !!audit.keyFor(tok) || svc.buyerTokenOk(id, tok));
+    const privileged = !!tok && (tok === tokens.buyer || !!lenderKey(tok, id) || svc.buyerTokenOk(id, tok));
     return { ...(privileged ? svc.privateViewById(id) : svc.publicViewById(id)), status: st, view: privileged ? "private" : "public" };
   });
   app.get(`${P}/agreements/:id/status`, { preHandler: auth("public") }, async (req) => svc.status(parse(schemas.idParam, req.params).id));
@@ -187,9 +290,10 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     reply.status(201);
     return out;
   });
-  app.get(`${P}/portfolio/arrears`, { preHandler: auth("lender") }, async () => ({ arrears: svc.listArrears() }));
-  app.get(`${P}/portfolio/export`, { preHandler: auth("lender") }, async (req, reply) => {
-    const out = svc.portfolio();
+  app.get(`${P}/portfolio/arrears`, { ...demoOk, preHandler: auth("lender") }, async (req) => ({ arrears: svc.listArrears().filter((x) => !keyOf(req).only || x.agreement_id === keyOf(req).only) }));
+  app.get(`${P}/portfolio/export`, { ...demoOk, preHandler: auth("lender") }, async (req, reply) => {
+    const out = svc.portfolio(), only = keyOf(req).only;
+    if (only) { out.agreements = out.agreements.filter((x) => x.agreement_id === only); out.count = out.agreements.length; }
     if ((req.query as { format?: string }).format !== "csv") return out;
     const cols = ["agreement_id", "asset_type", "n", "units_paid", "total_paid", "remaining", "protected", "completed", "arrears_units", "x0", "agreement_tx", "protected_tx", "title_spore", "title_release_tx"] as const;
     const rows = out.agreements.map((r) => [...cols.map((c) => String(r[c] ?? "")), r.latest_receipt?.j ?? "", r.latest_receipt?.link ?? ""].join(","));
@@ -197,7 +301,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     return [[...cols, "latest_j", "latest_receipt"].join(","), ...rows].join("\n") + "\n";
   });
   app.get(`${P}/lender/usage`, { preHandler: auth("lender") }, async (req) => audit.usage(keyOf(req)));
-  app.get(`${P}/lender/audit`, { preHandler: auth("lender") }, async () => ({ audit: audit.list() }));
+  app.get(`${P}/lender/audit`, { preHandler: auth("lender") }, async () => ({ audit: audit.list(), ...audit.head(), anchored: svc.auditAnchor }));
   app.post(`${P}/webhooks`, { preHandler: auth("lender") }, async (req, reply) => {
     const b = parse(schemas.webhook, req.body);
     reply.status(201);

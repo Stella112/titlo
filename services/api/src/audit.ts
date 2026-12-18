@@ -12,7 +12,8 @@ export interface Caps {
   /** Max shannons of rebates per UTC day. */ rebatePerDay: bigint;
   /** Max settle + cancel actions per UTC day. */ holdActionsPerDay: number;
 }
-export interface LenderKey { id: string; token: string; caps: Caps }
+export interface LenderKey { id: string; token: string; caps: Caps;
+  /** Demo visitor's key: works for this one agreement only. */ only?: string }
 export interface AuditRec { at: string; key: string; action: MoneyAction; agreement_id: string; amount: string; ok: boolean; result?: unknown; error?: string }
 
 const sameToken = (a: string, b: string) => {
@@ -63,6 +64,12 @@ export class Audit {
       this.recs.push(rec);
       await appendFile(this.file, JSON.stringify(rec) + "\n", { mode: 0o600 });
     }
+  }
+  /** Hash chain over the whole log: changing or removing any entry changes the head. */
+  head() {
+    let h = "00".repeat(32);
+    for (const r of this.recs) h = createHash("sha256").update(h).update(JSON.stringify(r)).digest("hex");
+    return { entries: this.recs.length, head: `0x${h}` };
   }
   list(limit = 100) { return this.recs.slice(-limit).reverse(); }
 }

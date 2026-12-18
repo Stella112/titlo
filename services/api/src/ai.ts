@@ -1,5 +1,6 @@
 import { ApiError } from "./errors.js";
 import { auditExtraction, extractionSchema } from "./audit-contract.js";
+import { assistReply, strayNumbers, SYSTEM as ASSIST, TASK, type Topic } from "./assist.js";
 import { KeyedLock } from "./demo.js";
 
 /**
@@ -45,6 +46,35 @@ export class ContractAuditor {
     const n = this.byAddress.get(address) ?? 0;
     if (this.total >= this.limits.perDay || n >= this.limits.perAddress) throw new ApiError("limit_exceeded", "today's contract checks are used up; try again after 00:00 UTC");
     this.total++; this.byAddress.set(address, n + 1);
+  }
+
+  private async chat(messages: { role: string; content: string }[], maxTokens: number): Promise<string> {
+    let r: Response;
+    try {
+      r = await this.fetchFn(URL_, { method: "POST", signal: AbortSignal.timeout(60_000), headers: { "content-type": "application/json", authorization: `Bearer ${this.key}` },
+        body: JSON.stringify({ model: MODEL, messages, temperature: 0.2, max_tokens: maxTokens }) });
+    } catch { throw new ApiError("ai_unavailable", "the AI service did not answer; try again"); }
+    if (!r.ok) { console.error(`assistant: provider HTTP ${r.status}`); throw new ApiError("ai_unavailable", "the AI service is not available right now; try again"); }
+    return ((await r.json()) as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? "";
+  }
+
+  /** Word computed facts in plain language. A reply with any number that is not in the facts is refused. */
+  async write(topic: Topic, facts: Record<string, unknown>, language: string, address: string) {
+    if (!this.key) throw new ApiError("not_found", "the AI helper is switched off");
+    this.take(address);
+    return this.lock.run(`slot${this.total % 2}`, async () => {
+      let retry: string | undefined;
+      for (let i = 0; i < 3; i++) {
+        const raw = await this.chat([{ role: "system", content: ASSIST(language, retry) }, { role: "user", content: `Task: ${TASK[topic]}\nFacts: ${JSON.stringify(facts)}` }], 4000);
+        try {
+          const { text } = assistReply.parse(parseJsonObject(raw));
+          const bad = strayNumbers(text, facts);
+          if (!bad.length) return { disclaimer: DISCLAIMER, topic, language, text, facts, model: MODEL, method: "Titlo's code worked out the figures. The AI only worded them, and every number was checked against the figures." };
+          retry = `these numbers are not in the facts: ${bad.slice(0, 6).join(", ")}`;
+        } catch { retry = "it was not the required JSON object"; }
+      }
+      throw new ApiError("ai_unavailable", "the AI could not word this reliably; the figures on your screen are still correct");
+    });
   }
 
   async audit(textIn: string, address: string) {

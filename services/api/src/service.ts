@@ -9,6 +9,9 @@ import { allocate, receiptHash, signReceiptEvent, type ReceiptEvent, anchorCommi
 import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import { enterCode, issueCode, newPaygo, paygoKey } from "./paygo.js";
+import { affordability, type Topic } from "./assist.js";
+import type { LenderKey } from "./audit.js";
+import { buildPack, LANG_NAME, PACK_NOTES, type Lang, type PackFacts } from "./rights.js";
 import { checkDemoLimits, demoExpired, DEMO_TENDERS_MAX, type DemoLimits, KeyedLock } from "./demo.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 import type { EventType, Webhooks } from "./webhooks.js";
@@ -28,7 +31,7 @@ const TITLE_TIMEOUT = relativeBlocks(259_200n);
 const hexUtf8 = (s: string) => ("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex;
 
 /** Normal invoices: pay within 10 min. Holds: 24 h final TLC delta (Correction 1/6). */
-const NORMAL_INVOICE_EXPIRY_S = 600;
+const NORMAL_INVOICE_EXPIRY_S = 3600; // long enough for a relative or agent to pay it; a new invoice cancels the old one
 const HOLD_FINAL_EXPIRY_DELTA_MS = 24 * 3600 * 1000;
 const MAX_FEE = 10_000_000n; // 0.1 CKB routing fee cap
 
@@ -47,12 +50,17 @@ export interface CreateAgreementInput {
   currency?: "CKB" | "tNGN";
   /** Cooling-off window in days (0–7, default 7). */
   coolingOffDays?: number;
+  schemeId?: string;
 }
 
 const ZERO32 = ("0x" + "00".repeat(32)) as Hex32;
 /** Testnet starter funds sent once per agreement to the buyer's browser-node CKB key, so it can open its channel to the hub. */
 export const NODE_FUNDING_SHANNONS = 600n * 100_000_000n;
 export const GRACE_DAYS_MAX = 3;
+
+/** Public demo scheme: its totals are open to everyone. */
+export const DEMO_SCHEME = "demo-riders";
+const tokenHash = (t: string) => ("0x" + createHash("sha256").update(t).digest("hex")) as Hex32;
 
 export class TitloService {
   private lenderPubkey = "";
@@ -422,9 +430,12 @@ export class TitloService {
       checkDemoLimits(l, demos, used, await this.ckb.getBalance());
       // 7 x 100 tNGN + 100 deposit: Protected after 3 days paid for solar (1/2), 4 for the bike (3/5); complete after 7. Small, to spare hub liquidity.
       const a = await this.createAgreement({ assetType: asset, assetDescription: asset === "solar" ? "Demo solar home kit (testnet)" : "Demo motorbike (testnet)", n: 7, currency: "tNGN",
-        coolingOffDays: 0, unitPrice: 10_000n, cashPrice: 70_000n, hpPrice: 80_000n, deposit: 10_000n, demo: true });
+        coolingOffDays: 0, unitPrice: 10_000n, cashPrice: 70_000n, hpPrice: 80_000n, deposit: 10_000n, demo: true, schemeId: DEMO_SCHEME });
+      const lenderToken = randomBytes(24).toString("hex");
+      this.must(a.id).lenderTokenHash = tokenHash(lenderToken);
+      await this.store.save();
       this.demoAddr.n.set(address, used + 1);
-      return { id: a.id, buyer_token: a.buyerToken, network: "testnet" };
+      return { id: a.id, buyer_token: a.buyerToken, lender_token: lenderToken, network: "testnet" };
     });
   }
   private demoUsable(a: AgreementRec) {
@@ -452,6 +463,7 @@ export class TitloService {
       onchain: { anchors: [], errors: [] },
       ...(i.currency === "tNGN" ? { currency: "tNGN" as const } : {}),
       coolingOffDays: i.coolingOffDays ?? COOLING_OFF_DAYS_DEFAULT,
+      ...(i.schemeId ? { schemeId: i.schemeId } : {}),
       ...(i.demo ? { demo: true as const } : {}),
     };
     const buyerToken = randomBytes(24).toString("hex");
@@ -469,7 +481,7 @@ export class TitloService {
 
   /** Buyer/lender view: everything except secrets (seed, token hash). */
   privateView(a: AgreementRec) {
-    const { seedEnc: _secret, buyerTokenHash: _t, buyerToken: _bt, chain, ...rest } = a as AgreementRec & { buyerToken?: string };
+    const { seedEnc: _secret, buyerTokenHash: _t, lenderTokenHash: _l, shares: _s, buyerToken: _bt, chain, ...rest } = a as AgreementRec & { buyerToken?: string };
     // Encrypted hold preimages stay in the store too.
     return { ...rest, invoices: rest.invoices.map(({ holdPreimageEnc: _h, ...x }) => x), chain: { n: chain.n, last: chain.last } };
   }
@@ -848,7 +860,7 @@ export class TitloService {
   }
   listArrears(minUnits = 1) {
     return this.store.all()
-      .filter((a) => a.chain.last < a.n)
+      .filter((a) => a.chain.last < a.n && a.acceptance && !a.returnedAt)
       .map((a) => ({ agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, buyer_address: a.buyerAddress ?? null, ...this.arrearsOf(a) }))
       .filter((x) => x.arrears_units >= minUnits)
       .sort((x, y) => y.arrears_units - x.arrears_units);
@@ -865,7 +877,7 @@ export class TitloService {
         x0: a.x0, agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
         title_spore: a.onchain.title?.sporeId ?? null, title_release_tx: a.onchain.title?.releaseTx ?? null,
         refunded: st.refunded, recovery_pending: st.recovery_pending, units_credited: st.units_credited, returned_at: a.returnedAt ?? null, demo: !!a.demo,
-        holds_pending: st.holds_pending, refused_attempts: a.tenders.length, grace_days_used: (a.grace ?? []).reduce((s, g) => s + g.days, 0),
+        holds_pending: st.holds_pending, refused_attempts: a.tenders.length, grace_days_used: this.graceUsed(a), grace_requests: (a.graceRequests ?? []).filter((g) => g.status === "pending").map((g) => ({ id: g.id, days: g.days, reason: g.reason, at: g.at })), disputes: a.disputes?.length ?? 0,
         latest_receipt: a.receipts.length ? (() => { const r = a.receipts.reduce((m, x) => (x.j > m.j ? x : m)); return { j: r.j, link: r.link }; })() : null,
       };
     });
@@ -913,8 +925,9 @@ export class TitloService {
         lender_pubkey: a.lenderCkbPubkey, agreement_tx: a.onchain.agreementTx ?? null,
       },
       s6: s6Statement(input),
-      s9: s9Status(input),
-      s9_2: s92Refund(input),
+      // Refused attempts are evidence, not payment (C9): the status is worked out from receipts only.
+      s9: s9Status({ ...input, tenders: [] }),
+      s9_2: s92Refund({ ...input, tenders: [] }),
       evidence: {
         receipts: a.receipts.map((r) => ({ j: r.j, units: r.units, amount: r.amount, paid_at: r.paidAt, payment_hash: r.paymentHash, receipt: r.link })),
         refunds: a.refunds.map((r) => ({ kind: r.kind, amount: r.amount, reason: r.reason, status: r.status, at: r.at, payment_hash: r.paymentHash })),
@@ -1012,15 +1025,209 @@ export class TitloService {
    */
   async requestGrace(id: string, days: number, reason: string) {
     const a = this.must(id);
-    if (a.chain.last >= a.n) throw new ApiError("invalid_input", "agreement completed; no grace needed");
-    const used = (a.grace ?? []).reduce((s, g) => s + g.days, 0);
+    if (!a.acceptance) throw new ApiError("invalid_input", "accept the agreement first");
+    if (a.chain.last >= a.n || a.returnedAt) throw new ApiError("invalid_input", "this agreement has ended; no grace needed");
+    const reqs = (a.graceRequests ??= []);
+    if (reqs.some((g) => g.status === "pending")) throw new ApiError("invalid_input", "a grace request is already waiting for the lender");
+    if (reqs.length >= 10) throw new ApiError("limit_exceeded", "too many grace requests for this agreement");
+    const used = this.graceUsed(a);
     if (used + days > GRACE_DAYS_MAX) throw new ApiError("limit_exceeded", `grace limit is ${GRACE_DAYS_MAX} days per agreement`, { used });
-    const from = Date.now();
-    const pass = await signDayPass(this.ckb, { agreement_id: a.id, pass_id: randomUUID(), days, valid_from: from, valid_until: from + days * 86_400_000, reason: reason.slice(0, 120) });
-    (a.grace ??= []).push({ passId: pass.pass_id, days, reason: pass.reason, at: now() });
+    const g = { id: randomUUID(), days, reason: reason.slice(0, 120), at: now(), status: "pending" as const };
+    reqs.push(g);
     await this.store.save();
-    return { pass, grace_days_used: used + days, grace_days_max: GRACE_DAYS_MAX };
+    this.emit("grace.requested", a, { request_id: g.id, days, reason: g.reason });
+    return { request_id: g.id, status: g.status, days, grace_days_used: used, grace_days_max: GRACE_DAYS_MAX, note: "Sent to the lender. If approved, a signed day pass appears in GET /agreements/{id}/passes." };
   }
+  private graceUsed(a: AgreementRec) { return (a.grace ?? []).reduce((s, g) => s + g.days, 0); }
+
+  /** Lender: approve (signs the day pass) or decline a grace request. */
+  async decideGrace(id: string, requestId: string, approve: boolean) {
+    const a = this.must(id);
+    const g = a.graceRequests?.find((x) => x.id === requestId);
+    if (!g) throw new ApiError("not_found", "grace request not found");
+    if (g.status !== "pending") throw new ApiError("invalid_input", `already ${g.status}`);
+    if (approve) {
+      if (this.graceUsed(a) + g.days > GRACE_DAYS_MAX) throw new ApiError("limit_exceeded", `grace limit is ${GRACE_DAYS_MAX} days per agreement`);
+      const from = Date.now();
+      const pass = await signDayPass(this.ckb, { agreement_id: a.id, pass_id: randomUUID(), days: g.days, valid_from: from, valid_until: from + g.days * DAY_MS, reason: g.reason });
+      (a.grace ??= []).push({ passId: pass.pass_id, days: g.days, reason: g.reason, at: now() });
+      g.pass = pass;
+    }
+    g.status = approve ? "approved" : "declined";
+    g.decidedAt = now();
+    await this.store.save();
+    this.emit("grace.decided", a, { request_id: g.id, status: g.status, days: g.days });
+    return { request_id: g.id, status: g.status, days: g.days, grace_days_used: this.graceUsed(a), grace_days_max: GRACE_DAYS_MAX };
+  }
+
+  /** Demo visitor's lender-side key: one agreement, tiny caps. */
+  demoLenderKey(token: string): LenderKey | undefined {
+    if (!/^[0-9a-f]{48}$/.test(token)) return undefined;
+    const h = tokenHash(token);
+    const a = this.store.all().find((x) => x.demo && x.lenderTokenHash === h);
+    return a && { id: `demo:${a.id.slice(0, 12)}`, token: "", only: a.id, caps: { rebatePerCall: 10_000n, rebatePerDay: 10_000n, holdActionsPerDay: 20 } };
+  }
+
+  private fmt(a: AgreementRec, v: bigint | string) {
+    const c = this.currencyOf(a), x = BigInt(v), d = 10n ** BigInt(c.decimals);
+    const f = (x % d).toString().padStart(c.decimals, "0"), whole = (x / d).toLocaleString("en-US");
+    return a.currency === "tNGN" ? `${whole}.${f} tNGN (testnet)` : `${whole}${x % d ? "." + f.replace(/0+$/, "") : ""} CKB (testnet)`;
+  }
+
+  async packFacts(id: string): Promise<PackFacts> {
+    const a = this.must(id), st = this.status(id), i = this.statementInput(a), s6 = s6Statement(i), s9 = s9Status({ ...i, tenders: [] });
+    const m = (v: bigint | string) => this.fmt(a, v), log = await this.syncLog(a);
+    return {
+      id: a.id, asset: a.assetDescription, hp: m(a.hpPrice), cash: m(a.cashPrice), deposit: m(a.deposit), paid: m(s9.paid), instalments: m(st.instalments_paid), refunded: m(st.refunded), remaining: m(st.remaining),
+      pct: String(s9.percent_of_hp_price), threshold: st.threshold, thresholdAmount: m(s9.threshold_amount), shortfall: m(s9.shortfall), protected: st.protected,
+      attempts: a.tenders.map((t) => ({ at: t.at, amount: m(t.amount), method: t.method, tx: t.txHash ?? null })),
+      due: { count: s6.b_due_and_unpaid.count, total: m(s6.b_due_and_unpaid.total) }, future: { count: s6.c_to_become_payable.count, total: m(s6.c_to_become_payable.total) },
+      unitsPaid: st.units_credited, n: a.n, agreementTx: a.onchain.agreementTx ?? null, protectedTx: a.onchain.protectedTx ?? null,
+      receipts: a.receipts.map((r) => ({ day: r.j, amount: m(r.amount), at: r.paidAt, hash: r.paymentHash })), logHead: log.length ? await receiptHash(log[log.length - 1]!) : null, logCount: log.length, at: now(),
+    };
+  }
+  async rightsPack(id: string, language: Lang) {
+    const a = this.must(id);
+    if (!a.acceptance) throw new ApiError("invalid_input", "accept the agreement first");
+    const f = await this.packFacts(id);
+    return { agreement_id: id, language, language_name: LANG_NAME[language], network: "testnet", protected: f.protected, documents: buildPack(f, language), notes: PACK_NOTES, disputes: (a.disputes ?? []).map((d) => ({ ...d })) };
+  }
+  /** Buyer opens a dispute: the reason stays private, a salted hash of it goes on CKB. */
+  async openDispute(id: string, reason: string) {
+    const a = this.must(id);
+    if (!a.acceptance) throw new ApiError("invalid_input", "accept the agreement first");
+    const ds = (a.disputes ??= []);
+    if (ds.length >= (a.demo ? 1 : 5)) throw new ApiError("limit_exceeded", "a dispute is already recorded for this agreement");
+    const at = now(), salt = randomBytes(32).toString("hex"), body = JSON.stringify({ agreement_id: a.id, reason, at, salt });
+    const d: NonNullable<AgreementRec["disputes"]>[number] = { id: randomUUID(), reason, at, recordHash: bytesToHex(await sha256Bytes(new TextEncoder().encode(body))) as Hex32 };
+    ds.push(d);
+    await this.store.save();
+    const w = await this.chainWrite("dispute", { agreement_id: a.id, dispute_id: d.id, at, record_hash: d.recordHash });
+    d.txHash = w.txHash;
+    await this.store.save();
+    this.emit("dispute.opened", a, { dispute_id: d.id, tx: w.txHash });
+    return { ...d, canonical: body, explorer: w.explorer, note: "Keep 'canonical': it proves what the on-chain hash stands for." };
+  }
+
+  /** Facts the AI may word for a topic. All sums are done here. */
+  async assistFacts(id: string, topic: Topic, i: { earnings?: bigint; costs?: bigint; days?: number; reason?: string }): Promise<Record<string, unknown>> {
+    const a = this.must(id), f = await this.packFacts(id), st = this.status(id), ar = this.arrearsOf(a), m = (v: bigint | string) => this.fmt(a, v);
+    const base = { asset: f.asset, money: "testnet money, no real value", hire_purchase_price: f.hp, cash_price: f.cash, extra_cost_of_instalments: m(BigInt(a.hpPrice) - BigInt(a.cashPrice)), deposit: f.deposit,
+      daily_payment: m(a.unitPrice), days_paid: f.unitsPaid, days_total: f.n, paid_so_far: f.paid, percent_paid: f.pct, left_to_pay: f.remaining, protected_after: `${f.threshold} of the price`, protected_now: f.protected };
+    const records = { instalments_paid: f.instalments, refunded: f.refunded, days_behind: ar.arrears_units, refused_payment_attempts: a.tenders.length, held_payments: st.holds_pending.length, grace_days_used: this.graceUsed(a) };
+    if (topic === "explain_contract") return { ...base, last_payment: "the digital title record and the deposit are released to the buyer on CKB", digital_title: "evidence, not a legal vehicle registration" };
+    if (topic === "balance") return { ...base, ...records };
+    if (topic === "affordability") {
+      if (i.earnings === undefined || i.costs === undefined) throw new ApiError("invalid_input", "earnings and costs per day are needed");
+      const r = affordability({ unit: BigInt(a.unitPrice), arrearsUnits: ar.arrears_units, earnings: i.earnings, costs: i.costs });
+      return { daily_payment: m(a.unitPrice), earnings_each_day: m(i.earnings), costs_each_day: m(i.costs), left_after_costs: r.left_each_day < 0n ? `minus ${m(-r.left_each_day)}` : m(r.left_each_day), payment_fits: r.fits,
+        ...(r.fits ? { spare_each_day_after_payment: m(r.spare_each_day) } : { short_each_day: m(r.short_each_day) }), days_behind: ar.arrears_units, amount_behind: m(r.amount_behind),
+        ...(r.days_to_catch_up === null ? {} : { days_to_catch_up_using_all_spare_money: r.days_to_catch_up }), grace_days_available: GRACE_DAYS_MAX - this.graceUsed(a) };
+    }
+    if (topic === "grace_request") return { asset: f.asset, days_asked: i.days ?? 1, days_paid: f.unitsPaid, days_total: f.n, said_by_user: i.reason ?? "a difficult week" };
+    if (topic === "return_request") {
+      const used = Math.max(0, Math.ceil((Date.now() - Date.parse(a.acceptance?.at ?? a.createdAt)) / DAY_MS));
+      const held = this.coolingHolds(a).reduce((s, x) => s + BigInt(x.amount), 0n), cooling = this.inCooling(a), units = Math.max(0, a.chain.last - used);
+      return { asset: f.asset, said_by_user: i.reason ?? "the product is faulty", in_cooling_off: cooling,
+        ...(cooling ? { held_money_that_returns: m(held) } : { days_paid: a.chain.last, days_used: used, refund_asked: m(BigInt(units) * BigInt(a.unitPrice)), refund_is: "voluntary, paid by the lender" }), deposit: f.deposit };
+    }
+    return { ...base, ...records, returned: !!a.returnedAt, completed: st.completed, started: (a.acceptance?.at ?? a.createdAt).slice(0, 10), record: "lender-signed entries; agreement recorded on CKB testnet" };
+  }
+
+  /** The agreement written out as contract text, so the contract auditor can read a signed Titlo agreement too. */
+  contractText(id: string) {
+    const a = this.must(id), m = (v: bigint | string) => this.fmt(a, v).replace(" (testnet)", "");
+    return `INSTALMENT AGREEMENT. 1. The goods are: ${a.assetDescription} (${a.assetType === "bike" ? "motorcycle" : a.assetType}). 2. The cash price is ${m(a.cashPrice)}. 3. The buyer shall pay a deposit of ${m(a.deposit)}. 4. The buyer shall then pay ${a.n} daily instalments of ${m(a.unitPrice)} each. 5. The total hire-purchase price is ${m(a.hpPrice)}. 6. After ${a.threshold.num}/${a.threshold.den} of the total price is paid, the lender shall not repossess the goods without a court order. 7. The buyer may request a signed statement of payments at any time. 8. After the last instalment the digital title record and the deposit are released to the buyer.`;
+  }
+
+  /** Summary figures for a shared history: no payment hashes, node ids or addresses. */
+  private summary(a: AgreementRec) {
+    const st = this.status(a.id);
+    return { agreement_id: a.id, asset_type: a.assetType, ...this.currencyOf(a), units_credited: st.units_credited, units_total: a.n, total_paid: st.total_paid, refunded: st.refunded, remaining: st.remaining, percent_complete: st.percent_complete,
+      protected: st.protected, threshold: st.threshold, completed: st.completed, returned: !!a.returnedAt, refused_attempts: a.tenders.length, days_behind: this.arrearsOf(a).arrears_units, started: a.acceptance?.at ?? null, agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null };
+  }
+  /** Buyer consent: a link that expires and can be withdrawn. Summary by default; full adds receipts. */
+  async createShare(id: string, scope: "summary" | "full", days: number) {
+    const a = this.must(id);
+    const token = randomBytes(24).toString("hex");
+    const s = { id: randomUUID(), tokenHash: tokenHash(token), scope, at: now(), expiresAt: new Date(Date.now() + days * DAY_MS).toISOString() };
+    a.shares = [...(a.shares ?? []).filter((x) => !x.revokedAt && Date.parse(x.expiresAt) > Date.now()).slice(-19), s];
+    await this.store.save();
+    return { share_id: s.id, scope, expires_at: s.expiresAt, url: `${this.publicBase}/shared#t=${token}`, ...(scope === "full" ? this.share(id) : { agreement_id: a.id }) };
+  }
+  shares(id: string) { return { shares: (this.must(id).shares ?? []).filter((x) => !x.revokedAt && Date.parse(x.expiresAt) > Date.now()).map(({ tokenHash: _t, ...x }) => x) }; }
+  async revokeShare(id: string, shareId: string) {
+    const s = this.must(id).shares?.find((x) => x.id === shareId);
+    if (!s) throw new ApiError("not_found", "share link not found");
+    s.revokedAt ??= now();
+    await this.store.save();
+    return { share_id: s.id, revoked: true };
+  }
+  async openShare(token: string) {
+    const h = tokenHash(token);
+    for (const a of this.store.all()) {
+      const s = a.shares?.find((x) => x.tokenHash === h);
+      if (!s) continue;
+      if (s.revokedAt || Date.parse(s.expiresAt) < Date.now()) break;
+      return { scope: s.scope, expires_at: s.expiresAt, network: "testnet", summary: this.summary(a), ...(s.scope === "full" ? { receipts: this.share(a.id).receipts, ...(await this.receiptLog(a.id)) } : {}) };
+    }
+    throw new ApiError("not_found", "this link has expired or was withdrawn by the buyer");
+  }
+
+  /** Union or scheme view: totals only, never a person or an agreement. */
+  schemeSummary(scheme: string) {
+    const all = this.store.all().filter((a) => a.acceptance && (a.schemeId === scheme || (scheme === DEMO_SCHEME && a.demo)));
+    if (!all.length && scheme !== DEMO_SCHEME) throw new ApiError("not_found", "scheme not found");
+    const st = all.map((a) => ({ a, s: this.status(a.id), late: this.arrearsOf(a).arrears_units > 0 && !a.returnedAt }));
+    const n = (f: (x: (typeof st)[number]) => boolean) => st.filter(f).length;
+    const paid = (c?: "tNGN") => st.filter((x) => x.a.currency === c).reduce((t, x) => t + BigInt(x.s.total_paid), 0n).toString();
+    return { scheme_id: scheme, network: "testnet", riders: st.length, protected: n((x) => x.s.protected), completed: n((x) => x.s.completed), returned: n((x) => !!x.a.returnedAt), behind: n((x) => x.late && !x.s.completed),
+      disputes: st.reduce((t, x) => t + (x.a.disputes?.length ?? 0), 0), refused_attempts: st.reduce((t, x) => t + x.a.tenders.length, 0),
+      by_asset: Object.fromEntries([...new Set(st.map((x) => x.a.assetType))].map((k) => [k, n((x) => x.a.assetType === k)])), collected: { tngn_units: paid("tNGN"), ckb_shannons: paid(undefined) }, generated_at: now() };
+  }
+
+  /** Someone else pays the buyer's invoice. Public: whoever has the invoice already knows its hash and amount. */
+  private findInvoice(hash: string) {
+    for (const a of this.store.all()) { const inv = a.invoices.find((x) => x.paymentHash === hash); if (inv) return { a, inv }; }
+    throw new ApiError("not_found", "invoice not found");
+  }
+  invoiceView(hash: string) {
+    const { a, inv } = this.findInvoice(hash);
+    return { payment_hash: hash, invoice: inv.invoiceAddress, state: inv.state, kind: inv.kind, units: inv.units, amount: inv.amount, currency: a.currency ?? "CKB", asset_type: a.assetType, expires_at: inv.expiresAt,
+      agent_can_pay: !!this.agent && !!a.demo && a.currency === "tNGN" && inv.kind === "normal", network: "testnet" };
+  }
+  /** Simulated POS agent: the cash is pretend, the Fiber testnet payment is real and comes from Titlo's own test node. Demo agreements only. */
+  agent?: FiberClient;
+  agentPay(hash: string) {
+    return this.locks.run("agent", async () => {
+      const { a, inv } = this.findInvoice(hash);
+      if (!this.agent || !a.demo || a.currency !== "tNGN" || inv.kind !== "normal") throw new ApiError("invalid_input", "the simulated agent only pays demo invoices in tNGN (testnet)");
+      if (!a.acceptance || a.returnedAt) throw new ApiError("invalid_input", "this agreement is not active");
+      if (inv.state !== "Open" && inv.state !== "Paid") throw new ApiError("invalid_input", `this invoice is ${inv.state.toLowerCase()}; ask the buyer for a new one`);
+      if (inv.state === "Open") {
+        let p = await this.agent.sendPayment({ invoice: inv.invoiceAddress, max_fee_amount: "0x1f4" });
+        for (let i = 0; i < 60 && p.status !== "Success" && p.status !== "Failed"; i++) { await new Promise((r) => setTimeout(r, 500)); p = await this.agent.getPayment(inv.paymentHash as Hex); }
+        if (p.status !== "Success") throw new ApiError("fiber_error", `the agent's payment did not go through (${p.status})`);
+        await this.waitInvoice(a, inv, ["Paid"]);
+      }
+      const r = a.receipts.find((x) => x.paymentHash === hash)!;
+      const tx = a.onchain.agreementTx;
+      return { simulated_cash: true, real_fiber_testnet_payment: true, state: inv.state, payment_hash: hash, units: inv.units, amount: inv.amount, currency: "tNGN", paid_at: r.paidAt,
+        receipt_url: tx ? `${this.publicBase}/verify?${new URLSearchParams({ a: tx, j: String(r.j), x: r.link })}` : null };
+    });
+  }
+
+  /** Once a day: commit the audit log of lender money actions to CKB. */
+  async anchorAudit(h: { entries: number; head: string }) {
+    const prev = this.store.auditAnchor;
+    if (!h.entries || prev?.head === h.head || (prev && Date.now() - prev.at < DAY_MS)) return;
+    const w = await this.chainWrite("audit", { day: now().slice(0, 10), entries: h.entries, head: h.head });
+    this.store.auditAnchor = { at: Date.now(), head: h.head, txHash: w.txHash };
+    await this.store.save();
+  }
+  get auditAnchor() { return this.store.auditAnchor ?? null; }
+  /** Saved replies for repeated writes (Idempotency-Key). */
+  get replies() { return this.store; }
 
   coolingEnd(a: AgreementRec) {
     return Date.parse(a.acceptance?.at ?? a.createdAt) + (a.coolingOffDays ?? 0) * DAY_MS;
@@ -1037,15 +1244,16 @@ export class TitloService {
   }
   /** The asset runs while money is held: a lender-signed day pass per received cooling-off hold (max 7 days each). */
   private async coolingPass(a: AgreementRec, inv: InvoiceRec) {
-    const prev = a.invoices.filter((x) => x.cooling && x.dayPass).map((x) => (x.dayPass as { valid_until: number }).valid_until);
+    const prev = a.invoices.filter((x) => x.dayPass).map((x) => (x.dayPass as { valid_until: number }).valid_until);
     const from = Math.max(Date.now(), ...prev);
     const days = Math.min(7, inv.units);
-    return signDayPass(this.ckb, { agreement_id: a.id, pass_id: randomUUID(), days, valid_from: from, valid_until: from + days * DAY_MS, reason: `cooling-off hold, links ${inv.hashIndex + 1}-${inv.preimageIndex}` });
+    return signDayPass(this.ckb, { agreement_id: a.id, pass_id: randomUUID(), days, valid_from: from, valid_until: from + days * DAY_MS, reason: `held payment, up to day ${inv.preimageIndex}` });
   }
   /** Buyer: day passes for held (not yet settled) cooling-off payments. */
   passes(id: string) {
     const a = this.must(id);
-    return { passes: a.invoices.filter((x) => x.cooling && x.dayPass).map((x) => ({ day: x.preimageIndex, units: x.units, state: x.state, pass: x.dayPass })) };
+    return { passes: a.invoices.filter((x) => x.dayPass).map((x) => ({ day: x.preimageIndex, units: x.units, state: x.state, pass: x.dayPass })),
+      grace: (a.graceRequests ?? []).map((g) => ({ ...g })) };
   }
 
   private close(inv: InvoiceRec, state: InvoiceRec["state"], reason: string) {
@@ -1077,7 +1285,7 @@ export class TitloService {
     } else if (status === "Received") {
       inv.state = "Received";
       inv.receivedAt ??= now();
-      if (inv.cooling && !inv.dayPass) inv.dayPass = await this.coolingPass(a, inv);
+      if (inv.kind === "hold" && !inv.dayPass) inv.dayPass = await this.coolingPass(a, inv);
     } else {
       this.close(inv, status, status.toLowerCase());
     }
@@ -1093,11 +1301,20 @@ export class TitloService {
     }
   }
 
+  /** Weekly progress anchors (docs/product.md), for agreements that moved on since the last one. Demos are too short to need them. */
+  private async maybeAnchor(a: AgreementRec) {
+    if (a.demo || a.returnedAt || !a.onchain.agreementTx || a.chain.last < 1) return;
+    const last = a.onchain.anchors.at(-1);
+    const since = Date.parse(last?.at ?? a.acceptance?.at ?? a.createdAt);
+    if ((last?.j ?? 0) < a.chain.last && Date.now() - since > 7 * DAY_MS) await this.anchor(a.id);
+  }
+
   /** Tracker tick: apply payments and enforce hold deadlines (Correction 6). */
   async tick() {
     for (const a of this.store.all()) {
       try { await this.maybeProtect(a); } catch (e) { console.error(`protect ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       try { await this.maybeMintTitle(a); await this.maybeReleaseTitle(a); } catch (e) { console.error(`title ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
+      try { await this.maybeAnchor(a); } catch (e) { console.error(`anchor ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       // Cooling-off window over and no return: the product is fine, so the held days are settled (docs/product.md).
       try {
         const held = this.coolingHolds(a);

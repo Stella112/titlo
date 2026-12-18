@@ -84,8 +84,8 @@ export function buildServer(defaultToken?: string): McpServer {
 
   s.registerTool("titlo_check_contract", {
     title: "Check a contract (AI guidance)", description: "Public, advisory. Reads instalment contract text: prices, fees, true total cost, mismatched totals, clauses to question and proposed corrections. Every figure is quoted from the text and the sums are done in code, not by the AI. AI guidance, not legal advice. Nothing is stored.",
-    inputSchema: { text: z.string().min(80).max(20_000).describe("The full contract text") }, annotations: { readOnlyHint: true },
-  }, wrap(async (a: { text: string }) => ok(await api("POST", "/contracts/check", undefined, { text: a.text }))));
+    inputSchema: { text: z.string().min(80).max(20_000).optional().describe("The full contract text"), agreement_id: hex32.optional().describe("Or a Titlo agreement to check") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { text?: string; agreement_id?: string }) => ok(await api("POST", "/contracts/check", undefined, a.text ? { text: a.text } : { agreement_id: a.agreement_id }))));
 
   // ---------- buyer ----------
   s.registerTool("titlo_request_invoice", {
@@ -106,14 +106,19 @@ export function buildServer(defaultToken?: string): McpServer {
   }, wrap(async (a: { agreement_id: string; reason: string; refund_units: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/returns`, token, { reason: a.reason, refund_units: a.refund_units }))));
 
   s.registerTool("titlo_request_grace", {
-    title: "Request a grace day (buyer)", description: "Buyer. Get a lender-signed day pass (1–3 days, max 3 per agreement) that the asset controller accepts.",
+    title: "Request grace days (buyer)", description: "Buyer. Sends a grace request (1–3 days, max 3 per agreement) to the lender, who approves or declines it. If approved, the asset controller gets a lender-signed day pass.",
     inputSchema: { agreement_id: hex32, days: z.number().int().min(1).max(3).default(1), reason: z.string().min(1).max(120) },
   }, wrap(async (a: { agreement_id: string; days: number; reason: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/grace`, token, { days: a.days, reason: a.reason }))));
 
   s.registerTool("titlo_share_history", {
-    title: "Share payment history (buyer)", description: "Buyer. Public verify links for every receipt (anyone can check them against CKB).",
-    inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
-  }, wrap(async (a: { agreement_id: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/share`, token))));
+    title: "Share payment history (buyer)", description: "Buyer. Makes a link that expires and that the buyer can withdraw. 'summary' shows totals only; 'full' also shows receipts anyone can check against CKB. Ask the buyer before choosing 'full'.",
+    inputSchema: { agreement_id: hex32, scope: z.enum(["summary", "full"]).default("summary"), expires_days: z.number().int().min(1).max(90).default(7) }, annotations: { destructiveHint: false },
+  }, wrap(async (a: { agreement_id: string; scope: string; expires_days: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/share`, token, { scope: a.scope, expires_days: a.expires_days }))));
+
+  s.registerTool("titlo_build_rights_pack", {
+    title: "Build a rights pack (buyer)", description: "Buyer. Drafts for a dispute: letter to the lender in English, Pidgin (pcm), Yoruba (yo) or Hausa (ha); section 6 request and draft statement; section 9 status and refund estimate; draft s.84(4) certificate for a person to check and sign. Not legal advice.",
+    inputSchema: { agreement_id: hex32, language: z.enum(["en", "pcm", "yo", "ha"]).default("en") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { agreement_id: string; language: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/rights-pack`, token, { language: a.language }))));
 
   // ---------- lender (API enforces per-key caps + audit on money tools) ----------
   const shannons = z.string().regex(/^[0-9]+$/, "integer shannons (1 CKB = 100000000)");
