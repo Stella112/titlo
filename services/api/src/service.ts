@@ -8,6 +8,7 @@ import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/f
 import { anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
+import { checkDemoLimits, demoExpired, DEMO_TENDERS_MAX, type DemoLimits, KeyedLock } from "./demo.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 import type { EventType, Webhooks } from "./webhooks.js";
 
@@ -31,6 +32,8 @@ const HOLD_FINAL_EXPIRY_DELTA_MS = 24 * 3600 * 1000;
 const MAX_FEE = 10_000_000n; // 0.1 CKB routing fee cap
 
 export interface CreateAgreementInput {
+  /** Public demo agreement (src/demo.ts). */
+  demo?: boolean;
   assetType: AssetType;
   assetDescription: string;
   n: number;
@@ -250,6 +253,7 @@ export class TitloService {
   async accept(id: string, i: { address: string; signature: string; identity: string; signType: string }) {
     const a = this.must(id);
     if (a.acceptance) throw new ApiError("invalid_input", "agreement already accepted", { agreement_tx: a.onchain.agreementTx });
+    this.demoUsable(a);
     const message = this.acceptanceText(id);
     const sig = new ccc.Signature(i.signature, i.identity, i.signType as ccc.SignerSignType);
     let ok = false;
@@ -284,6 +288,7 @@ export class TitloService {
   async fundNode(id: string, address: string) {
     const a = this.must(id);
     if (a.nodeFunding) return { ...a.nodeFunding, explorer: EXPLORER + a.nodeFunding.txHash, already: true };
+    if (a.demo && !a.acceptance) throw new ApiError("invalid_input", "accept the agreement first");
     if (!address.startsWith("ckt1")) throw new ApiError("invalid_input", "testnet (ckt1) address required");
     let lock: ccc.Script;
     try { lock = (await ccc.Address.fromString(address, this.ckb.client)).script; }
@@ -301,15 +306,43 @@ export class TitloService {
       await tx.completeInputsByCapacity(this.ckb);
       await tx.completeFeeBy(this.ckb);
       const h = await this.ckb.sendTransaction(tx);
+      // Recorded as soon as it is sent: a slow confirmation must not let a retry fund the node twice.
+      a.nodeFunding = { address, amount: NODE_FUNDING_SHANNONS.toString(), txHash: h, at: now(), ...(udt ? { tngnUnits: tngnUnits.toString() } : {}) };
+      await this.store.save();
       await waitCommitted(this.ckb.client, h, 180_000);
-      return h;
     };
     const p = this.ckbQueue.then(run, run);
     this.ckbQueue = p.catch(() => undefined);
-    const txHash = await p;
-    a.nodeFunding = { address, amount: NODE_FUNDING_SHANNONS.toString(), txHash, at: now(), ...(udt ? { tngnUnits: tngnUnits.toString() } : {}) };
-    await this.store.save();
-    return { ...a.nodeFunding, explorer: EXPLORER + txHash, already: false };
+    await p;
+    const f = a.nodeFunding!;
+    return { ...f, explorer: EXPLORER + f.txHash, already: false };
+  }
+
+  /** Serialises state-changing buyer calls per agreement: parallel requests must not be funded or refunded twice. */
+  readonly locks = new KeyedLock();
+  demoLimits?: DemoLimits;
+  /** Demo agreements per visitor address for the current UTC day. In memory only: visitor addresses are never stored. */
+  private demoAddr = { day: "", n: new Map<string, number>() };
+
+  /** Public "Try the demo": a fresh tNGN agreement for one visitor, within the caps in src/demo.ts. */
+  createDemo(address: string) {
+    return this.locks.run("demo", async () => {
+      const l = this.demoLimits;
+      if (!l || l.perDay < 1 || !this.tngn) throw new ApiError("not_found", "the public demo is switched off");
+      const day = now().slice(0, 10);
+      if (this.demoAddr.day !== day) this.demoAddr = { day, n: new Map() };
+      const used = this.demoAddr.n.get(address) ?? 0;
+      const demos = this.store.all().filter((a) => a.demo).map((a) => ({ createdAt: a.createdAt, accepted: !!a.acceptance, funded: !!a.nodeFunding }));
+      checkDemoLimits(l, demos, used, await this.ckb.getBalance());
+      // 7 x 100 tNGN + 100 deposit: Protected after 3 days paid, complete after 7. Small, to spare hub liquidity.
+      const a = await this.createAgreement({ assetType: "bike", assetDescription: "Demo motorbike (testnet)", n: 7, currency: "tNGN",
+        coolingOffDays: 0, unitPrice: 10_000n, cashPrice: 70_000n, hpPrice: 80_000n, deposit: 10_000n, demo: true });
+      this.demoAddr.n.set(address, used + 1);
+      return { id: a.id, buyer_token: a.buyerToken, network: "testnet" };
+    });
+  }
+  private demoUsable(a: AgreementRec) {
+    if (a.demo && demoExpired(a.createdAt, !!a.acceptance)) throw new ApiError("limit_exceeded", "this demo expired (not accepted within 24 hours); start a new one");
   }
 
   async createAgreement(i: CreateAgreementInput): Promise<AgreementRec & { buyerToken: string }> {
@@ -333,6 +366,7 @@ export class TitloService {
       onchain: { anchors: [], errors: [] },
       ...(i.currency === "tNGN" ? { currency: "tNGN" as const } : {}),
       coolingOffDays: i.coolingOffDays ?? COOLING_OFF_DAYS_DEFAULT,
+      ...(i.demo ? { demo: true as const } : {}),
     };
     const buyerToken = randomBytes(24).toString("hex");
     a.buyerTokenHash = bytesToHex(createHash("sha256").update(buyerToken).digest()) as Hex32;
@@ -350,7 +384,8 @@ export class TitloService {
   /** Buyer/lender view: everything except secrets (seed, token hash). */
   privateView(a: AgreementRec) {
     const { seedEnc: _secret, buyerTokenHash: _t, buyerToken: _bt, chain, ...rest } = a as AgreementRec & { buyerToken?: string };
-    return { ...rest, chain: { n: chain.n, last: chain.last } };
+    // Encrypted hold preimages stay in the store too.
+    return { ...rest, invoices: rest.invoices.map(({ holdPreimageEnc: _h, ...x }) => x), chain: { n: chain.n, last: chain.last } };
   }
 
   /**
@@ -743,6 +778,7 @@ export class TitloService {
 
   async recordTender(id: string, amount: bigint, method: string, note?: string) {
     const a = this.must(id);
+    if (a.demo && a.tenders.length >= DEMO_TENDERS_MAX) throw new ApiError("limit_exceeded", `a demo agreement can record ${DEMO_TENDERS_MAX} tenders`);
     const at = now();
     const body = JSON.stringify({ agreement_id: a.id, amount: amount.toString(), method, note: note ?? null, at });
     const recordHash = bytesToHex(await sha256Bytes(new TextEncoder().encode(body)));

@@ -49,6 +49,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | AI contract check, rights pack (4 languages) | **Not built** | Blocked on `FORTYTWO_API_KEY` |
 | Section 84 certificate | **Not built** | A future version could at most produce a draft for a responsible person to sign |
 | **Onboarding** | | |
+| "Try the demo" button: a capped testnet agreement per visitor | Implemented, Tested (API flow live with a test key; button up to the JoyID step) | `e2e-demo.ts`, `demo-limits-test.ts`, `demo-route-test.ts`. Phone + JoyID run pending |
 | JoyID acceptance of the agreement | Implemented | Not yet run on a phone |
 | JoyID external channel funding | **Not built** | The demo funds the browser node from the lender wallet (labelled) |
 | Browser node key encrypted with WebAuthn PRF / passphrase | Implemented | Not tested on a phone |

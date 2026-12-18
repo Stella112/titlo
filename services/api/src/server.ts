@@ -2,6 +2,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { verifyLink } from "@titlo/core";
 import { verifyStatement } from "@titlo/ckb";
+import { clientAddress } from "./demo.js";
 import { ApiError, toEnvelope } from "./errors.js";
 import type { TitloService } from "./service.js";
 import type { Audit, LenderKey } from "./audit.js";
@@ -90,6 +91,12 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.
     return { ...svc.privateView(a), buyer_token: a.buyerToken };
   });
+  // Public: one fresh testnet demo agreement per click, capped per day, per address and by the wallet floor (demo.ts).
+  app.post(`${P}/demo/agreements`, { preHandler: auth("public") }, async (req, reply) => {
+    const d = await svc.createDemo(clientAddress(req.headers["x-forwarded-for"], req.ip));
+    reply.status(201).header("cache-control", "no-store");
+    return d;
+  });
   app.get(`${P}/agreements/:id/acceptance-message`, { preHandler: auth("public") }, async (req) => {
     const { id } = parse(schemas.idParam, req.params);
     return { agreement_id: id, message: svc.acceptanceText(id) };
@@ -98,7 +105,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.accept, req.body);
     reply.status(201);
-    return svc.accept(id, { address: b.address, signature: b.signature, identity: b.identity, signType: b.sign_type });
+    return svc.locks.run(id, () => svc.accept(id, { address: b.address, signature: b.signature, identity: b.identity, signType: b.sign_type }));
   });
   app.post(`${P}/agreements/:id/node`, { preHandler: auth("buyer") }, async (req) => {
     const { id } = parse(schemas.idParam, req.params);
@@ -107,13 +114,13 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
   app.post(`${P}/agreements/:id/node-funding`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
     reply.status(201);
-    return svc.fundNode(id, parse(schemas.nodeFunding, req.body).address);
+    return svc.locks.run(id, () => svc.fundNode(id, parse(schemas.nodeFunding, req.body).address));
   });
   app.post(`${P}/agreements/:id/grace`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.grace, req.body);
     reply.status(201);
-    return svc.requestGrace(id, b.days, b.reason);
+    return svc.locks.run(id, () => svc.requestGrace(id, b.days, b.reason));
   });
   app.post(`${P}/statements/verify`, { preHandler: auth("public") }, async (req) => {
     // The signer must be the lender recorded for this agreement (not whatever key the statement names).
@@ -148,7 +155,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.invoice, req.body);
     reply.status(201);
-    return svc.requestInvoice(id, b.units, b.kind, b.hold_seconds);
+    return svc.locks.run(id, () => svc.requestInvoice(id, b.units, b.kind, b.hold_seconds));
   });
   app.post(`${P}/agreements/:id/holds/:day/settle`, { preHandler: auth("lender") }, async (req) => {
     const { id, day } = parse(schemas.holdParams, req.params);
@@ -189,19 +196,19 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     const { id } = parse(schemas.idParam, req.params);
     const b = req.body as { tx?: unknown } | undefined;
     if (!b?.tx) throw new ApiError("invalid_input", "body must be { tx } signed by the buyer");
-    return svc.submitReturnRelease(id, b.tx);
+    return svc.locks.run(id, () => svc.submitReturnRelease(id, b.tx));
   });
   app.post(`${P}/agreements/:id/returns`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.ret, req.body);
     reply.status(201);
-    return svc.requestReturn(id, b.reason, b.refund_units);
+    return svc.locks.run(id, () => svc.requestReturn(id, b.reason, b.refund_units));
   });
   app.post(`${P}/agreements/:id/tender`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.tender, req.body);
     reply.status(201);
-    return svc.recordTender(id, b.amount, b.method, b.note);
+    return svc.locks.run(id, () => svc.recordTender(id, b.amount, b.method, b.note));
   });
   app.get(`${P}/agreements/:id/onchain`, { preHandler: auth("public") }, async (req) => svc.onchain(parse(schemas.idParam, req.params).id));
   app.post(`${P}/agreements/:id/anchor`, { preHandler: auth("lender") }, async (req, reply) => {

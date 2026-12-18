@@ -87,6 +87,8 @@ export interface AgreementRec {
   access?: { seq: number; until: number; credential: import("@titlo/ckb").SignedAccessCredential };
   /** Set when the buyer returns the product: no further invoices. */
   returnedAt?: string;
+  /** Created by the public "Try the demo" button (src/demo.ts limits apply). */
+  demo?: true;
 }
 
 interface Data { version: 1; agreements: Record<string, AgreementRec> }

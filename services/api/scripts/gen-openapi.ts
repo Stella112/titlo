@@ -7,6 +7,8 @@ type Access = "public" | "buyer" | "lender";
 type Route = { m: "get" | "post" | "delete"; p: string; a: Access; s: string; body?: keyof typeof schemas; d?: string; ok?: number };
 const routes: Route[] = [
   { m: "post", p: "/agreements", a: "lender", s: "Create an agreement (hash chain seeded server-side; returns buyer_token once)", body: "createAgreement", ok: 201 },
+  { m: "post", p: "/demo/agreements", a: "public", s: "Try the demo: create one small tNGN (testnet) agreement and return its id and buyer_token. Capped per UTC day, per network address, and by a floor on the lender's testnet wallet (limit_exceeded).", ok: 201 },
+  { m: "get", p: "/agreements/{id}/credential", a: "buyer", s: "Latest lender-signed device-access credential, issued from the reconciled ledger." },
   { m: "get", p: "/agreements/{id}", a: "public", s: "Agreement terms, x0, status" },
   { m: "get", p: "/agreements/{id}/status", a: "public", s: "Units paid, totals, Protected status, holds" },
   { m: "get", p: "/agreements/{id}/statement", a: "buyer", s: "Hire-Purchase Act statement signed by the lender's CKB key: s.6 (paid / due and unpaid / to become payable), s.9 status (paid or tendered vs threshold), s.9(2) sum recoverable, receipts as evidence." },
@@ -14,7 +16,7 @@ const routes: Route[] = [
   { m: "get", p: "/agreements/{id}/return/release", a: "buyer", s: "After a return: the co-signed titlo-lock tx (deposit to buyer, title to lender) for the buyer to sign." },
   { m: "post", p: "/agreements/{id}/return/release", a: "buyer", s: "Submit the buyer-signed release tx {tx}; the lender signs and broadcasts it." },
   { m: "post", p: "/statements/verify", a: "public", s: "Check a signed statement: the signature must verify and the signer must be the lender recorded for the agreement." },
-  { m: "get", p: "/agreements/{id}/receipts", a: "public", s: "Receipts (hash-chain links) with anchors and agreement tx" },
+  { m: "get", p: "/agreements/{id}/receipts", a: "buyer", s: "Receipts (hash-chain links) with anchors and agreement tx" },
   { m: "get", p: "/agreements/{id}/onchain", a: "public", s: "CKB testnet record tx hashes for the agreement" },
   { m: "get", p: "/agreements/{id}/acceptance-message", a: "public", s: "Exact text the buyer signs with JoyID" },
   { m: "post", p: "/agreements/{id}/accept", a: "buyer", s: "Submit buyer's JoyID signature; writes the agreement cell on CKB", body: "accept", ok: 201 },

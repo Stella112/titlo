@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { FiberClient } from "@titlo/fiber";
 import { ccc, testnetClient } from "@titlo/ckb";
 import { loadConfig } from "./config.js";
+import { demoLimitsFromEnv } from "./demo.js";
 import { buildServer } from "./server.js";
 import { TitloService } from "./service.js";
 import { Store } from "./store.js";
@@ -23,6 +24,7 @@ if (existsSync(lockFileV2)) svc.titleLockV2 = JSON.parse(readFileSync(lockFileV2
 // tNGN (testnet xUDT), issued in Phase 9 by packages/ckb/scripts/issue-tngn.ts.
 const tngnFile = process.env.TNGN_FILE ?? "/opt/titlo/data/tngn.json";
 if (existsSync(tngnFile)) svc.tngn = JSON.parse(readFileSync(tngnFile, "utf8")).script;
+svc.demoLimits = demoLimitsFromEnv(process.env);
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.

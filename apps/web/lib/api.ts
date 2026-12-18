@@ -38,6 +38,8 @@ export function money(v: string | bigint | number, currency?: string | null): st
   return currency === "tNGN" ? tngn(v) : ckb(v);
 }
 
+export function saveBuyerToken(id: string, token: string) { localStorage.setItem(`titlo:token:${id.toLowerCase()}`, token); }
+
 /** Per-agreement buyer token: arrives in the share link fragment (#k=...), kept in localStorage. */
 export function buyerToken(id: string): string | null {
   if (typeof window === "undefined") return null;

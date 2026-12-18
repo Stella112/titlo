@@ -62,6 +62,16 @@ Webhook signature guide: `docs/webhooks.md`.
 
 Not yet built: `/schemes/{id}/summary` (Phase 12).
 
+## Public demo agreements
+
+`POST /demo/agreements` needs no key and no body. It returns `{ id, buyer_token, network }` for a new 7 x 100 tNGN (testnet) bike agreement.
+
+```bash
+curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/demo/agreements
+```
+
+Limits (`limit_exceeded`, 422), set by `DEMO_PER_DAY` (20), `DEMO_PER_ADDRESS` (5), `DEMO_WALLET_FLOOR_CKB` (20000) and `DEMO_RESERVE_CKB` (5500). `DEMO_PER_DAY=0` switches it off. A demo not accepted within 24 hours expires. A demo can record 2 tenders.
+
 ## Agreements priced in tNGN (testnet)
 
 `POST /agreements` takes an optional `"currency": "tNGN"`. Without it, the agreement is priced in CKB.

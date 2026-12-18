@@ -1,0 +1,25 @@
+/** Offline checks of the public demo limits and the per-agreement lock. Usage: tsx scripts/demo-limits-test.ts */
+import { checkDemoLimits, clientAddress, demoExpired, KeyedLock, type DemoLimits, type DemoUse } from "../src/demo.js";
+let bad = 0;
+const check = (n: string, ok: boolean) => { console.log(`${ok ? "PASS" : "FAIL"} ${n}`); if (!ok) bad++; };
+const T = Date.parse("2026-12-18T12:00:00Z"), C = 100_000_000n;
+const L: DemoLimits = { perDay: 3, perAddress: 2, walletFloor: 20_000n * C, reserve: 4_000n * C };
+const use = (h: number, accepted = false, funded = false): DemoUse => ({ createdAt: new Date(T - h * 3_600_000).toISOString(), accepted, funded });
+const refused = (d: DemoUse[], addr: number, bal: bigint) => { try { checkDemoLimits(L, d, addr, bal, T); return ""; } catch (e) { return (e as Error).message; } };
+check("allowed when all limits have room", refused([], 0, 100_000n * C) === "");
+check("daily cap refuses the 4th", /all taken/.test(refused([use(1), use(2), use(3)], 0, 100_000n * C)));
+check("yesterday's demos do not use today's cap", refused([use(13), use(14), use(15)], 0, 100_000n * C) === "");
+check("address cap refuses the 3rd", /your network/.test(refused([], 2, 100_000n * C)));
+check("wallet floor: exactly enough is allowed, 1 shannon less is refused", refused([], 0, 24_000n * C) === "" && /paused/.test(refused([], 0, 24_000n * C - 1n)));
+check("open demos reserve CKB; finished and expired ones do not", /paused/.test(refused([use(1)], 0, 24_000n * C)) && refused([use(1, true, true), use(30)], 0, 24_000n * C) === "");
+check("accepted but unfunded demo still reserves", /paused/.test(refused([use(30, true, false)], 0, 24_000n * C)));
+check("expiry: unaccepted after 24 h only", demoExpired(use(25).createdAt, false, T) && !demoExpired(use(23).createdAt, false, T) && !demoExpired(use(25).createdAt, true, T));
+check("spoofed X-Forwarded-For prefix is ignored", clientAddress("1.1.1.1, 9.9.9.9", "127.0.0.1") === "9.9.9.9" && clientAddress(undefined, "127.0.0.1") === "127.0.0.1");
+check("IPv6 counts per /64", clientAddress("2001:db8:1:2:aaaa::1", "x") === clientAddress("2001:db8:1:2:bbbb:0:0:9", "x") && clientAddress("2001:db8:1:3::1", "x") !== clientAddress("2001:db8:1:2::1", "x"));
+const lock = new KeyedLock(); let funded = 0, done = false;
+const fund = () => lock.run("a", async () => { if (done) return; await new Promise((r) => setTimeout(r, 5)); funded++; done = true; });
+await Promise.all([fund(), fund(), fund()]);
+check("parallel check-then-act runs once under the lock", funded === 1);
+await lock.run("a", async () => { throw new Error("x"); }).catch(() => undefined);
+check("a failed task does not block the next", (await lock.run("a", async () => 7)) === 7);
+process.exit(bad ? 1 : 0);

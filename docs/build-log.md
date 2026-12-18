@@ -1051,3 +1051,16 @@ E2E RESULT: PASS
 - bike: tNGN, no cooling-off, `0x5644a76b…`;
 - solar: tNGN, 7-day cooling-off, `0x5cf245bb…`.
 - The earlier links (v1) are not to be demoed.
+
+## "Try the demo" button (Maris approved it as an exception to the freeze), 2026-12-18 ~07:12–07:30 UTC
+- **What:** the home page button calls `POST /api/v1/demo/agreements` (public) and opens a fresh agreement: bike, 7 x 100 tNGN + 100 deposit, no cooling-off. The buyer key goes to localStorage, never into the URL. A returning visitor sees "Continue my demo".
+- **Limits (`services/api/src/demo.ts`):** 20 per UTC day, 5 per network address (in memory only, addresses are not stored), and a wallet floor of 20,000 CKB after reserving 5,500 CKB per open demo. Unaccepted demos expire after 24 h; 2 tenders per demo; node funding only after acceptance.
+- **Small prices on purpose:** the hub can route about 97,500 tNGN to the lender. Full runs at 3,500 tNGN a day would use that up in under three visits.
+- **Bug fixed (older than the button):** buyer actions checked "already done?" before slow steps, so parallel requests could be funded or refunded twice. All state-changing buyer routes now run one at a time per agreement (`KeyedLock`), and node funding is recorded as soon as it is sent.
+- Encrypted hold preimages are no longer included in the buyer/lender agreement view. `docs/openapi.yaml` now marks `/receipts` as buyer-only and lists `/credential`.
+- **Offline:** `demo-limits-test.ts` 12/12 PASS, `demo-route-test.ts` 7/7 PASS.
+- **Live `e2e-demo.ts`: PASS (07:18:06–07:22:48 UTC)**, agreement `0x5d03fe76…6e24`:
+  - 2 parallel accepts → 201, 400; 3 parallel fundings → one tx `0x359d2172…9830`; tenders 201, 201, 422;
+  - 3 days paid → Protected by receipts, credential verifies; 7 days paid → title + deposit to the buyer, `0xafd3643e…1ff5`.
+- **Measured cost:** 94,265.97 → 89,107.97 = 5,158 CKB for that run, 2 tenders included. The first reserve estimate (4,000) was too low; raised to 5,500.
+- **Browser pane (375x812):** button → agreement page, no key in the URL, JoyID button enabled, "Continue my demo" on return. Not tested: JoyID and payment on a phone.
