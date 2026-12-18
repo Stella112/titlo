@@ -1195,4 +1195,10 @@ All three Fiber nodes run on one server, so these times leave out real network d
 - The Biscuit command-line tool is not needed: npm `@biscuit-auth/biscuit-wasm` 0.6.0 makes tokens that fnn accepts.
 - A node refuses to start if its watchtower address does not answer. The phone tries the address first and goes on without it.
 
-**Not done yet:** deploying this version, the gate's public address, and switching tokens on for the hub, lender and buyer nodes (`infra/access/enable-tokens.sh`). The new screens have not been tried in a browser.
+**Not done yet:** deploying this version, the gate's public address, and switching tokens on for the hub, lender and buyer nodes (`infra/access/enable-tokens.sh`).
+
+**Browser run, 19:18 to 19:23 UTC** (local web app, staging API, throwaway key in place of JoyID), agreement `0x3d09c9171f725b50e8ce9e861f32916624e613076a2b73dafe941c040a66139c`:
+- The lender showed as approved, read from CKB. The instalment payment checked the register first, `0xd8f7f61b9069f051…`, and its receipt was valid.
+- 5 kWh bought, 1 used; the same unit a second time was refused. Ownership stayed at 0 of 7 until the instalment.
+- Two care steps paid; the lender screen took one and gave one back. The page said "given back" after its own node confirmed it.
+- The watchtower got the browser's channel, 8 revocations and 18 settlement updates, with no failures.

@@ -6,6 +6,7 @@ import type { MeterState, SignedMeterSession } from "@titlo/ckb";
 import { api, money, type Agreement } from "@/lib/api";
 import { hex, type FiberNode } from "@/lib/fiber";
 import type { PinnedTerms } from "@/lib/guard";
+import { lenderState } from "@/lib/lender";
 
 interface Batch { session_id: Hex32; unit: string; units: number; used: number; payment: string; payment_hash: string; amount: string; session: SignedMeterSession | null }
 interface Meters { meter_id: string; unit: string; unit_price: string; batches: Batch[] }
@@ -47,6 +48,7 @@ export function SidePay(p: Props) {
     const t = await p.terms();
     let inv: ParsedInvoice; try { inv = (await p.node.invokeCommand("parse_invoice", [{ invoice: i.invoice }])).invoice; } catch { throw new Error("Not paid. The invoice is damaged."); }
     const bad = plainInvoiceProblems(inv, { payee: t.lenderNode, amount, udt: t.udt, paymentHash: i.payment_hash, mentions });
+    const who = await lenderState(t.lenderKey, t.lenderNode); if (who.state === "not") bad.push(who.reason);
     if (bad.length) throw new Error(`Not paid. This invoice is not the one you asked for: ${bad.join("; ")}.`);
     const h = await p.hints(), req = { invoice: i.invoice, max_fee_amount: hex(a.currency === "tNGN" ? 500n : 10_000_000n), ...(h?.length ? { hop_hints: h } : {}) };
     const q = await p.node.invokeCommand("send_payment", [{ ...req, dry_run: true }]);
@@ -62,7 +64,7 @@ export function SidePay(p: Props) {
     await pay(b, BigInt(units) * BigInt(m!.unit_price), [`Titlo usage ${id.slice(0, 10)} ${units}`, root.slice(0, 18)]);
     for (let i = 0; i < 40; i++) {
       const x = await api<Batch>("GET", `/agreements/${id}/meter/${sid}`, { token });
-      if (x.session) { await p.after(); setMsg(`${units} ${m!.unit} added to the meter.`); return; }
+      if (x.session) { await p.after(); await load(); setMsg(`${units} ${m!.unit} added to the meter.`); return; }
       if (x.payment === "Cancelled" || x.payment === "Expired") throw new Error("The payment was cancelled. Nothing was taken.");
       await wait(1000);
     }

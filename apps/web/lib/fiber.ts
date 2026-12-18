@@ -62,7 +62,9 @@ export async function watchAddress(keys: { fiber: Uint8Array }, ask: (id: string
     b.set(tag); b.set(keys.fiber, tag.length);
     const id = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
     const url = await ask(id);
-    const ok = await new Promise<boolean>((res) => { const w = new WebSocket(url), t = setTimeout(() => { res(false); w.close(); }, 5000); w.onopen = () => { clearTimeout(t); res(true); w.close(); }; w.onerror = () => { clearTimeout(t); res(false); }; });
+    const ok = await new Promise<boolean>((res) => { const w = new WebSocket(url), t = setTimeout(() => { res(false); w.close(); }, 5000); // An open socket is not enough: the hub's payment port accepts sockets too. Only the watchtower gate answers JSON-RPC.
+      w.onopen = () => w.send('{"jsonrpc":"2.0","id":1,"method":"hello","params":[]}');
+      w.onmessage = (m) => { clearTimeout(t); res(typeof m.data === "string" && m.data.includes('"jsonrpc"')); w.close(); }; w.onerror = () => { clearTimeout(t); res(false); }; });
     return ok ? url : null;
   } catch { return null; }
 }
