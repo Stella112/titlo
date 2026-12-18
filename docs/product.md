@@ -28,7 +28,7 @@ Titlo's innovation is not asset financing, AI contract analysis, device activati
 
 ## Identity
 
-Titlo turns every instalment payment into proof of ownership. People buying a bike, car, solar kit or phone pay over Fiber Network. Each payment unlocks the asset instantly and gives the buyer a receipt the lender cannot forge, delete or deny.
+Titlo turns every instalment payment into proof of ownership. People buying a bike, car, solar kit or phone pay over Fiber Network. Each payment unlocks the asset instantly and gives the buyer a receipt kept on their own phone, which anyone can check against the agreement on CKB. The lender creates the receipt chain, so a receipt counts together with the lender-signed log, not alone.
 
 Payments held for lender-caused downtime or a faulty product return automatically if they are cancelled or expire before settlement; after settlement, refunds are voluntary payments by the lender. At the final payment, the digital title record and the deposit move to the buyer on-chain under rules the lender cannot override. The digital title is evidence supporting the ownership process, not a legally registered vehicle title.
 

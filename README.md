@@ -100,4 +100,4 @@ Running the full system needs three Fiber v0.10.1 nodes. Configuration is in `in
 | `services/mcp` | MCP server with 16 tools |
 | `packages/core`, `packages/ckb`, `packages/fiber` | Hash chain, CKB records, typed Fiber client |
 | `contracts/titlo-lock-v3` | CKB lock script for the title and deposit |
-| `docs` | [Status](docs/status.md), [evidence log](docs/build-log.md), [API](docs/api.md), [MCP](docs/mcp.md), [quick start](docs/quickstart.md), [demo script](docs/demo-script.md) |
+| `docs` | [Full description](docs/full-description.md), [Status](docs/status.md), [evidence log](docs/build-log.md), [API](docs/api.md), [MCP](docs/mcp.md), [quick start](docs/quickstart.md), [demo script](docs/demo-script.md) |
