@@ -1126,3 +1126,8 @@ E2E RESULT: PASS
 - Agreement `0x3cff0b0f...70a3`, with the restored key: ordinary channel, 1 day paid, channel closed by agreement (2,399.90 tNGN back in about 40 s), reopened with that, 1 more day paid, product returned, deposit released `0x82d25677bedaf6d80bf4e88dd518aacc9adee86ab979613ba0ee3df1a70eaeee`.
 
 **Offline:** ckb vitest 21/21, `backup-test` 7/7, `features-test` PASS.
+
+**Deployed 13:25 UTC**, then the API alone at about 13:30. The same build, run on the PC, started its browser node and reached the live hub (13:32).
+- Public pages answer 200; `/a/<id>/pay` is isolated and `/sign` is not, as intended. The files served are identical to the local build (same build id and hash).
+- **Found while checking:** the demo button refused visitors ("the testnet wallet needs a top-up") with 43,497 CKB free. It reserved the full 6,000 CKB for an accepted demo whose cells were already paid for. It now reserves half for those. `demo-limits-test` and `demo-route-test` pass.
+- With the 20,000 CKB margin there is room for **one** more demo until the lender wallet is topped up (faucet, Maris).

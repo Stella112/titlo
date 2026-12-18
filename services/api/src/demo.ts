@@ -42,8 +42,9 @@ export function checkDemoLimits(l: DemoLimits, demos: readonly DemoUse[], fromAd
     throw new ApiError("limit_exceeded", "today's demo agreements are all taken; new ones open at 00:00 UTC", { per_day: l.perDay });
   if (fromAddress >= l.perAddress)
     throw new ApiError("limit_exceeded", "your network has used its demo agreements for today; continue one you already opened", { per_address: l.perAddress });
-  const open = demos.filter((d) => !(d.accepted && d.funded) && !demoExpired(d.createdAt, d.accepted, now)).length;
-  if (balance - BigInt(open + 1) * l.reserve < l.walletFloor)
+  // Once accepted, the agreement, title and deposit cells are already paid for: only node funding and later records remain.
+  const open = demos.reduce((s, d) => s + (d.accepted ? (d.funded ? 0n : l.reserve / 2n) : demoExpired(d.createdAt, false, now) ? 0n : l.reserve), 0n);
+  if (balance - open - l.reserve < l.walletFloor)
     throw new ApiError("limit_exceeded", "the demo is paused: the testnet wallet needs a top-up");
 }
 
