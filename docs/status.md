@@ -1,6 +1,6 @@
 # Titlo: what exists, exactly (testnet build, 2026-12-18)
 
-Maris's security review froze features. This table replaces any broader claim in `docs/product.md` or the pitch.
+This table replaces any broader claim in `docs/product.md` or the pitch.
 
 Status labels:
 - **Implemented**: the code exists and runs.
@@ -26,7 +26,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Signed device-access credentials; the device accepts only these | Implemented, Tested (API side) | `e2e-live.ts` verifies the signature and sequence. Bike simulator UI not re-tested since the change |
 | Public verification of a receipt against x0 on CKB | Implemented, Tested | It runs in the verifier's browser (`/verify`). The API `POST /verify` is also available |
 | Receipts private (buyer or lender token); public view = terms, progress, on-chain refs | Implemented, Tested | `e2e-live.ts` (401 without a token) |
-| History shared only by the buyer: a link that expires, totals or full receipts, can be withdrawn | Implemented, Tested offline and in a local browser | `features-test.ts`. The link's token is stored only as a hash |
+| History shared only by the buyer: a link that expires, totals or full receipts, can be withdrawn | Implemented, Tested live (`e2e-features.ts`) | `features-test.ts`. The link's token is stored only as a hash |
 | Signed receipt log: each entry signed by the lender, linked to the one before, with sequence, amount and allocation (C13) | Implemented, Tested | ckb vitest (18), `invoice-log-test.ts`. Checked in the buyer's browser. Maintenance and fee buckets exist but nothing uses them yet |
 | Protected threshold: 1/2; 3/5 for cars and motorbikes (C9) | Implemented, Tested | `demo-route-test.ts`. Bike agreements created before 11:52 UTC on 18 Dec carry 1/2 on CKB and cannot be changed |
 | **Conditional payments and refunds** | | |
@@ -49,12 +49,12 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | MCP server (all 16 tools) + REST API + OpenAPI | Implemented, Tested | 15 tools live (Phase 7 / 11). `titlo_build_rights_pack` and the new inputs: `services/mcp/scripts/tools-test.ts` against a local server |
 | Webhooks (HMAC) | Implemented, Tested | Phase 11 |
 | AI contract auditor (`/check`) | Implemented, Tested | `contract-audit-live.ts`: 23/23 checks on 3 sample contracts we wrote (wrong totals; fair; hidden instruction to the AI). English only. The AI quotes; code checks quotes and does the sums. Legal points are not confirmed by counsel |
-| Rights pack: letter in English, Pidgin, Yoruba or Hausa; s.6 request and draft statement; s.9 status | Implemented, Tested offline and in a local browser | Figures come from code, not AI. The three translations have not been checked by a native speaker. Drafts, not legal advice |
+| Rights pack: letter in English, Pidgin, Yoruba or Hausa; s.6 request and draft statement; s.9 status | Implemented, Tested live (`e2e-features.ts`) | Figures come from code, not AI. The three translations have not been checked by a native speaker. Drafts, not legal advice |
 | Read aloud | Implemented, not tested on a phone | Uses the phone's own voices. Says so when there is no Yoruba or Hausa voice |
-| AI explanations, affordability, grace and return messages, credit and risk summaries | Implemented, Tested offline and in a local browser with a stand-in AI | Code works out the figures; a reply with any number not in the facts is rejected (`features-test.ts`) |
-| Dispute record | Implemented, Tested offline and in a local browser | A salted hash goes on CKB; the words stay private |
+| AI explanations, affordability, grace and return messages, credit and risk summaries | Implemented, Tested live (`e2e-features.ts`) with the real AI | Code works out the figures; a reply with any number not in the facts is rejected (`features-test.ts`) |
+| Dispute record | Implemented, Tested live (`e2e-features.ts`) | A salted hash goes on CKB; the words stay private |
 | Lender screen (`/lender`) | Implemented, Tested offline and in a local browser | Collect, give back, rebate, new agreement, approve or decline grace, AI record summary, JSON and CSV export |
-| Each demo visitor's own lender view | Implemented, Tested offline and in a local browser | Its key works for that one agreement only, with 100 tNGN (testnet) of rebates a day (`features-test.ts`) |
+| Each demo visitor's own lender view | Implemented, Tested live (`e2e-features.ts`) | Its key works for that one agreement only, with 100 tNGN (testnet) of rebates a day (`features-test.ts`) |
 | Section 84(4) certificate | Draft only | For a responsible person to check, complete and sign. Titlo certifies nothing |
 | **Onboarding** | | |
 | "Try the demo" button: a capped testnet agreement per visitor | Implemented, Tested (API flow live with a test key; button up to the JoyID step) | `e2e-demo.ts`, `demo-limits-test.ts`, `demo-route-test.ts`. Phone + JoyID run pending |
@@ -64,14 +64,14 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Encrypted backup and restore (payment key, receipts, agreements) | Implemented, Tested offline with a passphrase | `apps/web/scripts/backup-test.ts`. Passkey restore on a second phone not tested |
 | Getting back money inside an old payment channel after restoring | **Not built** | The old channel must first be closed with the hub. A relative or agent can keep paying meanwhile |
 | **Other** | | |
-| Investor export and checking page (`/investor`) | Implemented, Tested offline and in a local browser | Each latest receipt is checked against CKB in the investor's browser |
-| Asset page (`/p/<id>`), opened by the code on the bike or kit | Implemented, Tested offline and in a local browser | Paid, refunded and refused totals; checks the Protected record on CKB in the browser |
-| Someone else pays (`/pay`) | Implemented, Tested offline and in a local browser | The days go on the buyer's agreement |
-| Repeated requests never run twice (`Idempotency-Key`) | Implemented, Tested offline | `features-test.ts`: the same rebate sent 3 times at once pays once |
+| Investor export and checking page (`/investor`) | Implemented, Tested live in a desktop browser: an honest row passes, an inflated and a forged one fail | Each latest receipt is checked against CKB in the investor's browser |
+| Asset page (`/p/<id>`), opened by the code on the bike or kit | Implemented, Tested live in a desktop browser | Paid, refunded and refused totals; checks the Protected record on CKB in the browser |
+| Someone else pays (`/pay`) | Implemented, Tested live (`e2e-features.ts`) | The days go on the buyer's agreement |
+| Repeated requests never run twice (`Idempotency-Key`) | Implemented, Tested live | `features-test.ts`: the same rebate sent 3 times at once pays once |
 | Weekly progress anchors; daily anchor of the lender audit log | Implemented | Audit anchor tested offline. The weekly anchor has not run yet |
 | Bike never locks while moving (C15) | Simulated | Simulator has a ride/stop control |
-| Union and scheme totals (`/union`) | Implemented, Tested offline and in a local browser | Totals only. The demo scheme is public; others need a key |
-| Payment agent (`/agent`) | Simulated; implemented, tested offline and in a local browser | The cash is pretend; the payment uses Titlo's test node, for demo agreements only |
+| Union and scheme totals (`/union`) | Implemented, Tested live (`e2e-features.ts`) | Totals only. The demo scheme is public; others need a key |
+| Payment agent (`/agent`) | Simulated; implemented, tested live (`e2e-features.ts`) | The cash is pretend; the payment uses Titlo's test node, for demo agreements only |
 | Naira on-ramp, physical devices, other sectors, mainnet | Roadmap (not built) | |
 
 ## Corrected claims (security review)

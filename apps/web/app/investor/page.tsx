@@ -26,7 +26,7 @@ export default function InvestorPage() {
         const v = await verifyReceipt(client, { agreementTx: row.agreement_tx, link: row.latest_receipt.link, j: row.latest_receipt.j });
         const claimed = BigInt(row.total_paid) + BigInt(row.refunded);
         const ok = v.receipt_valid && v.agreement_id === row.agreement_id && claimed <= BigInt(v.total_paid_proven);
-        return { row, ok, proven: v.total_paid_proven, note: ok ? `Receipts prove ${v.units_proven} of ${v.n} days` : v.receipt_valid ? "The file claims more than the receipts prove" : v.reason ?? "Not valid" };
+        return { row, ok, proven: v.receipt_valid ? v.total_paid_proven : "0", note: ok ? `Receipts prove ${v.units_proven} of ${v.n} days` : v.receipt_valid ? "The file claims more than the receipts prove" : v.reason ?? "Not valid" };
       } catch (e) { return { row, ok: false, note: `Could not be checked: ${(e as Error).message}`, proven: "0" }; }
     };
     for (let i = 0; i < rows.length; i += 4) { const part = await Promise.all(rows.slice(i, i + 4).map(one)); setRes((x) => [...x, ...part]); }
