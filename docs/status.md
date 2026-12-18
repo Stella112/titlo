@@ -34,7 +34,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Hold expiry → cancel (refund) by the lender tracker | Implemented | Relies on the lender's tracker. Fiber also fails the TLC at its expiry |
 | **On-chain records and title** | | |
 | Agreement / anchor / protected / tender / return records as signed CKB data cells | Implemented, Tested | Phase 4 tx hashes |
-| Title Spore + deposit under titlo-lock v2: release only with x_N, to the buyer, same Spore identity and deposit | Implemented, Tested | ckb-debugger 28/28, including substitution and premature-release attacks. v2 code cell `0x949ede12…453a`. Live v2 release run pending |
+| Title Spore + deposit under titlo-lock v2: release only with x_N, to the buyer, same Spore identity and deposit | Implemented, Tested | ckb-debugger 28/28, including substitution and premature-release attacks. Live release on testnet `0x1f57b0d9…01ee` (v2 code cell `0x949ede12…453a`) |
 | Return: deposit back via lender + buyer co-sign (path b) | Implemented, Tested with a test key | JoyID signing of this tx not yet verified |
 | Lender reclaim after timeout (path c) | Implemented, debugger-tested only | Not run on chain (30-day timelock) |
 | **Statements and legal records** | | |

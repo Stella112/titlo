@@ -1027,3 +1027,27 @@ E2E RESULT: PASS
   - the **live** v2 titlo-lock release (path a with x_N on chain);
   - the cooling-off re-run with random-hash holds.
 - Deployed: `GET /agreements/0x93ffb4b8…9888` without a token returns `view: "public"`, with no receipts, invoices, refunds, tenders or buyer node key; `chainVersion: 2`.
+
+**Unblocked (Maris topped up the lender wallet: 100,150.97 testnet CKB, 01:06 UTC)**
+
+`e2e-title.ts` **PASS, 01:06:46–01:08:47 UTC**: the first live release with titlo-lock v2. Agreement `0x909ec15f…657b` (chain v2).
+- Agreement tx [`0x2c623a0b…404e`](https://testnet.explorer.nervos.org/transaction/0x2c623a0be8a0ea6d1e562df5d8b4752d45622d4734ef14377ce5513a514f404e).
+- Title Spore `0xd821d45b…77f4` minted under titlo-lock v2 in [`0x9a08f856…23ae`](https://testnet.explorer.nervos.org/transaction/0x9a08f856d60728e4d3df169d2b5f2a7e583bedad2b3fe8dd7e7d73db5dd523ae), deposit 160 CKB.
+  - `GET /onchain` confirms `lock_code_hash 0xf702913b…f827`, code tx `0x949ede12…453a`.
+- A wrong receipt was refused, and a release before completion was refused.
+- 2 instalments paid, then the path (a) release [`0x1f57b0d9…01ee`](https://testnet.explorer.nervos.org/transaction/0x1f57b0d9ea345e05ece2043903527fb8793ab7c8f2cb9a20cabe2815a33a01ee): the Spore is at the buyer's lock; outputs 542 + 159.999 CKB, all to the buyer.
+
+`e2e-cooling.ts` **PASS, 01:08:47–01:14:47 UTC**, with random-hash holds.
+- **A:** agreement `0x189fc974…e4c7`, title [`0x5353dc45…e343`](https://testnet.explorer.nervos.org/transaction/0x5353dc45640c3aba1175f1cd4c2a5c23741ebf2a9d01c25ed45a9d03b4bbe343).
+  - Holds stack; two day passes verify.
+  - The return cancels every hold and the balance comes back exactly (86195200000 → 86195200000). No invoices after the return.
+  - Buyer cell funded in [`0x833a9e57…8717`](https://testnet.explorer.nervos.org/transaction/0x833a9e5713bda493853eb602534fc15920c622207de024034da3134a37cc8717). A modified release tx is refused.
+  - Co-signed path (b) [`0xecbf4fad…f9c4`](https://testnet.explorer.nervos.org/transaction/0xecbf4fade4c38d26aaeca6e270f1796e2118ea2ed8c5f042ce7e818210e8f9c4): 160 CKB deposit to the buyer, Spore back to the lender.
+- **B:** window-end auto-settle in order.
+  - The credited link 3 verifies; the random hold preimage does not; the credential credits 3.
+  - Normal invoices resume after the window.
+
+**Demo agreements recreated on chain v2** (links in `/opt/titlo/data/demo-links-tngn.txt`, mode 600):
+- bike: tNGN, no cooling-off, `0x5644a76b…`;
+- solar: tNGN, 7-day cooling-off, `0x5cf245bb…`.
+- The earlier links (v1) are not to be demoed.
