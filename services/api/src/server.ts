@@ -36,6 +36,7 @@ export const schemas = {
   }),
   accept: z.object({ address: z.string().min(10).max(200), signature: z.string().min(2).max(4000), identity: z.string().min(2).max(2000), sign_type: z.string().min(1).max(40) }),
   node: z.object({ node_pubkey: pubkey }),
+  closeChannel: z.object({ channel_id: z.string().regex(/^0x[0-9a-fA-F]{64}$/), at: z.string().datetime(), signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/) }),
   nodeFunding: z.object({ address: z.string().min(10).max(200) }),
   grace: z.object({ days: z.number().int().min(1).max(3).default(1), reason: z.string().min(1).max(120) }),
   invoice: z.object({ units: z.number().int().min(1).max(2000).default(1), kind: z.enum(["normal", "hold"]).default("normal"), hold_seconds: z.number().int().min(60).max(14 * 86400).optional() }),
@@ -186,6 +187,10 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
     const { id } = parse(schemas.idParam, req.params);
     reply.status(201);
     return svc.locks.run(id, () => svc.fundNode(id, parse(schemas.nodeFunding, req.body).address));
+  });
+  app.post(`${P}/agreements/:id/channel/close`, { preHandler: auth("buyer") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    return svc.locks.run(id, () => svc.closeOldChannel(id, parse(schemas.closeChannel, req.body)));
   });
   app.post(`${P}/agreements/:id/grace`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);

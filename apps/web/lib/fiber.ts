@@ -36,7 +36,7 @@ export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Arra
   // Browser nodes cannot dial TCP bootnodes; use the Titlo hub over WSS (fiber-js README).
   doc.setIn(["fiber", "listening_addr"], "/ip4/127.0.0.1/tcp/8228");
   doc.setIn(["fiber", "bootnode_addrs"], [hubWss]);
-  doc.setIn(["fiber", "announce_listening_addr"], false);
+  doc.setIn(["fiber", "announce_listening_addr"], "false"); // the failsafe schema holds text only; it is written as plain false
   // tNGN (testnet xUDT) must be whitelisted on every node of a token channel (Phase 9; fnn ckb.udt_whitelist).
   if (tngn) {
     const cellDep = { type_id: { code_hash: "0x00000000000000000000000000000000000000000000000000545950455f4944", hash_type: "type", args: "0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae" } };
@@ -50,4 +50,4 @@ export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Arra
 }
 
 export const hex = (n: bigint) => "0x" + n.toString(16);
-export const isReady = (c: any) => /ready/i.test(typeof c?.state === "string" ? c.state : c?.state?.state_name ?? "");
+export const isReady = (c: any) => /^channel_?ready$/i.test(typeof c?.state === "string" ? c.state : c?.state?.state_name ?? "");

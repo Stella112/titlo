@@ -34,7 +34,7 @@ const buyerLockHash = ccc.Script.from({ codeHash: l.code_hash, hashType: l.hash_
 
 // 1. agreement cell (N=4, unit 1 CKB, deposit 1 CKB, HP 5 CKB, threshold 1/2 -> protected at j=2)
 const ag = await api("POST", "/agreements", L, {
-  asset_type: "solar", asset_description: "Test solar kit (testnet demo)", n: 4,
+  asset_type: "solar", asset_description: "Test solar kit (testnet demo)", n: 4, cooling_off_days: 0, // paid at once, not held
   unit_price: String(CKB), cash_price: String(4n * CKB), hp_price: String(5n * CKB), deposit: String(CKB),
   buyer_pubkey: me.pubkey, buyer_lock_hash: buyerLockHash,
 });

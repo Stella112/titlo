@@ -2,6 +2,8 @@
 import { use, useEffect, useRef, useState } from "react";
 import { Qr } from "@/components/Qr";
 import { makeBackup } from "@/lib/backup";
+import { channelsForBackup } from "@/lib/oldchannel";
+import { requestFunding, signInTab, submitWhenSigned } from "@/lib/joyfund";
 import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
@@ -11,6 +13,7 @@ import { applyCredential, applyDayPass, bikeMode, initBike, loadBike, type BikeS
 const CHANNEL_FUNDING = 500n * CKB; // from the 600 testnet CKB starter funds; rest covers fees
 const MAX_FEE = CKB / 10n;
 interface GraceReq { id: string; days: number; status: "pending" | "approved" | "declined"; pass?: import("@titlo/ckb").SignedDayPass }
+type Funding = { address: string; txHash: string; already: boolean; tngnUnits?: string };
 type Phase = "keys" | "starting" | "channel" | "ready";
 interface PaidReceipt { j: number; link: string; paymentHash: string; units: number; amount: string; at: string; bike: string }
 interface HeldPayment { j: number; paymentHash: string; units: number; amount: string; at: string }
@@ -35,6 +38,10 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const [logCheck, setLogCheck] = useState<{ ok: boolean; count: number; reason?: string } | null>(null);
   const [graceReq, setGraceReq] = useState<GraceReq | null>(null);
   const [payLink, setPayLink] = useState("");
+  const [signId, setSignId] = useState("");
+  const stopSign = useRef(false);
+  const [closedMsg, setClosedMsg] = useState("");
+  const lockRef = useRef<import("@titlo/ckb").ccc.Script | null>(null);
   const keysRef = useRef<NodeKeys | null>(null);
   const node = useRef<FiberNode | null>(null);
   const hub = useRef<HubInfo | null>(null);
@@ -115,7 +122,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     const l = info.default_funding_lock_script;
     const lock = ccc.Script.from({ codeHash: l.code_hash, hashType: l.hash_type, args: l.args });
     const addr = ccc.Address.fromScript(lock, new ccc.ClientPublicTestnet()).toString();
-    setNodeAddr(addr);
+    setNodeAddr(addr); lockRef.current = lock;
     log(`node CKB address ${addr.slice(0, 20)}…`);
     await refreshChannel();
   }
@@ -155,11 +162,16 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     try {
       const n = node.current!, h = hub.current!;
       setBusy("Requesting testnet starter CKB…");
-      const f = await api<{ txHash: string; already: boolean; tngnUnits?: string }>("POST", `/agreements/${id}/node-funding`, { token: token!, body: { address: nodeAddr } });
+      const f = await api<Funding>("POST", `/agreements/${id}/node-funding`, { token: token!, body: { address: nodeAddr } });
+      if (f.address !== nodeAddr && (await nodeBalance()).ckb === 0n) throw new Error("The starter money is in your JoyID wallet. Use “Fund it from my JoyID wallet”.");
       log(`starter funds ${f.already ? "already sent" : "sent"}: ${f.txHash.slice(0, 18)}…${f.tngnUnits ? ` incl. ${money(f.tngnUnits, "tNGN")}` : ""}`);
       const udt = isTngn() ? h.tngn?.script : undefined;
       if (isTngn() && (!udt || !f.tngnUnits)) throw new Error("tNGN funding not available on this server");
-      const openArgs = udt ? { pubkey: h.hub_pubkey, funding_amount: hex(BigInt(f.tngnUnits!)), funding_udt_type_script: udt } : { pubkey: h.hub_pubkey, funding_amount: hex(CHANNEL_FUNDING) };
+      // After an old channel was closed, the node holds what is left rather than the full starter amount.
+      const have = await nodeBalance();
+      const tok = have.tngn && have.tngn < BigInt(f.tngnUnits ?? 0) ? have.tngn : BigInt(f.tngnUnits ?? 0);
+      if (udt && f.already && tok < 100_000n) throw new Error(`Your node holds ${money(tok, "tNGN")}. The hub needs at least ${money(100_000n, "tNGN")} to open a channel. Someone else can still pay for you.`);
+      const openArgs = udt ? { pubkey: h.hub_pubkey, funding_amount: hex(tok), funding_udt_type_script: udt } : { pubkey: h.hub_pubkey, funding_amount: hex(CHANNEL_FUNDING) };
       setBusy("Opening channel to hub (funding tx confirms on CKB, ~1–2 min)…");
       let o: any = null;
       for (let i = 0; i < 10 && !o; i++) {
@@ -173,12 +185,65 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         }
       }
       log(`open_channel → temporary id ${String(o.temporary_channel_id).slice(0, 18)}…`);
-      for (let i = 0; i < 120; i++) {
-        const ch = await refreshChannel();
-        if (ch && isReady(ch)) { log("channel ready"); break; }
-        if (i % 10 === 0 && ch) log(`channel state: ${ch.state?.state_name ?? ch.state}`);
-        await new Promise((r) => setTimeout(r, 3000));
-      }
+      await waitReady();
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+  async function waitReady() {
+    for (let i = 0; i < 120; i++) {
+      const ch = await refreshChannel();
+      if (ch && isReady(ch)) { log("channel ready"); return; }
+      if (i % 10 === 0 && ch) log(`channel state: ${ch.state?.state_name ?? ch.state}`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+  /** What this phone's payment key holds on CKB, outside any channel. */
+  async function nodeBalance() {
+    const { ccc } = await import("@ckb-ccc/core");
+    const args = hub.current?.tngn?.script.args.toLowerCase(); let ckb = 0n, tngn = 0n;
+    for await (const c of new ccc.ClientPublicTestnet().findCellsByLock(lockRef.current!, undefined, true)) {
+      ckb += c.cellOutput.capacity;
+      if (args && c.cellOutput.type?.args.toLowerCase() === args) tngn += ccc.numLeFromBytes(ccc.bytesFrom(c.outputData).slice(0, 16));
+    }
+    return { ckb, tngn };
+  }
+  /** The buyer's own JoyID wallet pays for the channel; the signature happens in another tab. */
+  async function openWithJoyId() {
+    setErr(""); stopSign.current = false;
+    try {
+      const n = node.current!, h = hub.current!, joy = a!.buyerAddress;
+      if (!joy) throw new Error("Accept the agreement with JoyID first.");
+      setBusy("Sending testnet starter money to your JoyID wallet…");
+      const f = await api<Funding>("POST", `/agreements/${id}/node-funding`, { token: token!, body: { address: joy } });
+      if (f.address !== joy) throw new Error("The starter money already went to this phone's payment node. Use “Open channel”.");
+      log(`starter funds ${f.already ? "already in" : "sent to"} the JoyID wallet: ${f.txHash.slice(0, 18)}…`);
+      const udt = isTngn() ? h.tngn?.script : undefined;
+      if (isTngn() && (!udt || !f.tngnUnits)) throw new Error("tNGN funding not available on this server");
+      setBusy("Preparing the channel with the hub…");
+      const r = await requestFunding(n, h.hub_pubkey, joy, udt ? BigInt(f.tngnUnits!) : CHANNEL_FUNDING, isTngn() ? "tNGN" : "CKB", udt ?? undefined);
+      log(`funding transaction ready to sign for channel ${r.channelId.slice(0, 18)}…`);
+      setSignId(r.channelId); setBusy("Waiting for your JoyID signature…");
+      const s = await submitWhenSigned(n, r.channelId, r.tx, () => stopSign.current);
+      log(`JoyID-funded channel: funding tx ${s.funding_tx_hash}`);
+      setSignId(""); setBusy("Opening channel to hub (funding tx confirms on CKB, ~1–2 min)…");
+      await waitReady();
+    } catch (e) { setErr((e as Error).message); }
+    setSignId(""); setBusy("");
+  }
+  /** Agreed close from this phone: the money goes to this phone's payment key within a minute or two. */
+  async function closeChannel() {
+    if (held.length) { setErr("A payment is still being held in this channel. Wait until it is taken or given back."); return; }
+    if (!confirm("Close your payment channel? The money goes to your payment key on CKB. You can open a new channel with it later.")) return;
+    setErr(""); setBusy("Closing the channel…");
+    try {
+      const n = node.current!;
+      await n.invokeCommand("shutdown_channel", [{ channel_id: channel.channel_id, close_script: { code_hash: lockRef.current!.codeHash, hash_type: lockRef.current!.hashType, args: lockRef.current!.args }, fee_rate: hex(1020n) }]);
+      const tngn0 = (await nodeBalance()).ckb;
+      for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 3000)); if ((await nodeBalance()).ckb > tngn0) break; }
+      const b = await nodeBalance();
+      log(`channel closed; payment key holds ${ckb(b.ckb)}${b.tngn ? ` and ${money(b.tngn, "tNGN")}` : ""}`);
+      setClosedMsg(`Closed. Your payment key holds ${b.tngn ? `${money(b.tngn, "tNGN")} and ` : ""}${ckb(b.ckb)}.`);
+      await refreshChannel();
     } catch (e) { setErr((e as Error).message); }
     setBusy("");
   }
@@ -202,7 +267,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   async function saveBackup() {
     setErr("");
     try {
-      const url = URL.createObjectURL(new Blob([await makeBackup(keysRef.current!)], { type: "application/json" }));
+      const url = URL.createObjectURL(new Blob([await makeBackup(keysRef.current!, { agreement_id: id, channels: await channelsForBackup(node.current!, hub.current!.hub_pubkey) })], { type: "application/json" }));
       const l = document.createElement("a"); l.href = url; l.download = `titlo-backup-${new Date().toISOString().slice(0, 10)}.json`; l.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) { setErr((e as Error).message); }
@@ -344,20 +409,18 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     try {
       const r = await api<{ tx: unknown; already?: boolean; tx_hash?: string }>("GET", `/agreements/${id}/return/release`, { token: token! });
       if (r.already) { setRetMsg(`Deposit already released: ${r.tx_hash}`); setBusy(""); return; }
-      const { ccc } = await import("@ckb-ccc/core");
-      const { JoyId } = await import("@ckb-ccc/joy-id");
-      const signer = new JoyId.CkbSigner(new ccc.ClientPublicTestnet(), "Titlo (testnet)", `${location.origin}/icon.svg`);
-      await signer.connect();
-      const me = await signer.getRecommendedAddress();
-      if (a?.buyerAddress && me !== a.buyerAddress) throw new Error("this JoyID account is not the one that signed the agreement");
-      setBusy("Sign the deposit release in JoyID…");
-      const signed = await signer.signTransaction(ccc.Transaction.from(r.tx as any));
+      // JoyID needs a popup, which this isolated page cannot open, so the signature happens in another tab.
+      const sid = "0x" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, "0")).join("");
+      stopSign.current = false; setSignId(sid); setBusy("Waiting for your JoyID signature…");
+      const signed = await signInTab({ kind: "deposit", tx: r.tx, address: a!.buyerAddress!, amount: a!.deposit, currency: a!.currency ?? "CKB", expires: Date.now() + 280_000 }, sid, () => stopSign.current);
+      setSignId("");
       setBusy("Lender co-signs and sends it to CKB testnet (≈30 s)…");
-      const s = await api<{ tx_hash: string }>("POST", `/agreements/${id}/return/release`, { token: token!, body: { tx: JSON.parse(signed.stringify()) } });
+      const s = await api<{ tx_hash: string }>("POST", `/agreements/${id}/return/release`, { token: token!, body: { tx: signed } });
       setRetMsg(`Deposit released to your wallet; title returned to the lender. Tx ${s.tx_hash}`);
       log(`deposit release tx ${s.tx_hash}`);
       await reload();
     } catch (e) { setErr((e as Error).message); }
+    setSignId("");
     setBusy("");
   }
   const shareUrl = (r: PaidReceipt) => a?.onchain.agreementTx ? `/verify?a=${a.onchain.agreementTx}&j=${r.j}&x=${r.link}` : null;
@@ -366,6 +429,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const st = a.status;
   const pct = Math.min(100, Number((BigInt(st.total_paid) * 1000n) / BigInt(a.hpPrice)) / 10);
   const mode = bike ? bikeMode(bike) : "locked";
+  const signCard = <><a className="btn" href={`/sign#${signId}`} target="_blank" rel="noopener">Sign in JoyID (opens a new tab)</a><p className="muted">Keep this tab open and come back to it after signing. You have about 4 minutes.</p><button className="secondary" onClick={() => { stopSign.current = true; }}>Cancel</button></>;
   return (
     <main>
       <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Fiber testnet (Fibt) · {a.currency === "tNGN" ? "tNGN (testnet), not redeemable" : "testnet CKB"}</span></div>
@@ -404,6 +468,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           <p className="muted">Demo funding: the lender sends your node testnet CKB{a.currency === "tNGN" ? " and tNGN (testnet)" : ""}, and your node opens a {a.currency === "tNGN" ? "tNGN (testnet)" : ckb(CHANNEL_FUNDING)} channel to the Titlo hub.</p>
           {channel && <p className="muted">Channel state: {channel.state?.state_name ?? String(channel.state)}</p>}
           <button disabled={!!busy || !nodeAddr} onClick={openChannel}>{busy || "Open channel"}</button>
+          {a.buyerAddress && !signId && <button className="secondary" disabled={!!busy || !nodeAddr} onClick={openWithJoyId}>Fund it from my JoyID wallet</button>}
+          {signId && signCard}
+          {closedMsg && <p className="badge ok" role="status">{closedMsg}</p>}
         </div>
       )}
       {phase === "ready" && (
@@ -435,8 +502,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       {phase !== "keys" && phase !== "starting" && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Backup</h2>
-          <p className="muted">Saves your payment key, receipts and agreement in one encrypted file. It opens only with {storedMethod() === "prf" ? "your passkey" : "your passphrase"}. Money inside an open channel is not part of it.</p>
+          <p className="muted">Saves your payment key, receipts and agreement in one encrypted file. It opens only with {storedMethod() === "prf" ? "your passkey" : "your passphrase"}. {channel ? "It can also get your money back from this channel if you lose the phone, after about 4 hours." : "Open your payment channel first, so the backup covers its money too."}</p>
           <button className="secondary" onClick={saveBackup}>Save an encrypted backup</button>
+          {phase === "ready" && <button className="secondary" disabled={!!busy} onClick={closeChannel}>Close my channel and take the money out</button>}
         </div>
       )}
       {token && <a className="btn secondary" href={`/a/${id}/help`}>Help, rights pack and sharing</a>}
@@ -450,7 +518,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
             : st.deposit_returned_tx
               ? <p className="muted">Returned {new Date(st.returned_at).toLocaleString()}. Deposit released: <a className="mono" href={EXPLORER_TX + st.deposit_returned_tx} target="_blank" rel="noreferrer">{st.deposit_returned_tx.slice(0, 18)}…</a></p>
               : <><p className="muted">Returned {new Date(st.returned_at).toLocaleString()}. Release your deposit: you and the lender both sign (titlo-lock co-sign path).</p>
-                  <button disabled={!!busy} onClick={releaseDeposit}>Release my deposit with JoyID</button></>}
+                  <button disabled={!!busy} onClick={releaseDeposit}>Release my deposit with JoyID</button>{signId && signCard}</>}
           {retMsg && <p className="muted">{retMsg}</p>}
         </div>
       )}

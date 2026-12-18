@@ -75,6 +75,7 @@ export interface Channel {
   received_tlc_balance: Hex;
   pending_tlcs: { id: Hex; amount: Hex; payment_hash: Hex; expiry: Hex; status: unknown }[];
   channel_outpoint?: Hex | null;
+  shutdown_transaction_hash?: Hex | null;
 }
 
 export class FiberRpcError extends Error {
@@ -107,6 +108,8 @@ export class FiberClient {
   settleInvoice(payment_hash: Hex, payment_preimage: Hex) { return this.call<Record<string, never>>("settle_invoice", [{ payment_hash, payment_preimage }]); }
   sendPayment(p: SendPaymentParams) { return this.call<PaymentResult>("send_payment", [p]); }
   getPayment(payment_hash: Hex) { return this.call<PaymentResult>("get_payment", [{ payment_hash }]); }
+  /** Force close: the node publishes its own latest state. close_script and fee_rate are ignored by fnn when force is true. */
+  forceClose(channel_id: Hex) { return this.call<null>("shutdown_channel", [{ channel_id, force: true }]); }
   listChannels(p: { pubkey?: string; include_closed?: boolean } = {}) { return this.call<{ channels: Channel[] }>("list_channels", [p]); }
 }
 

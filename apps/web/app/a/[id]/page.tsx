@@ -23,9 +23,8 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
   async function acceptWithJoyId() {
     setErr(""); setBusy("Opening JoyID…");
     try {
-      const { ccc } = await import("@ckb-ccc/core");
-      const { JoyId } = await import("@ckb-ccc/joy-id");
-      const signer = new JoyId.CkbSigner(new ccc.ClientPublicTestnet(), "Titlo (testnet)", `${location.origin}/icon.svg`);
+      const { joySigner } = await import("@/lib/joyid");
+      const signer = await joySigner();
       await signer.connect();
       const address = await signer.getRecommendedAddress();
       setBusy("Sign the agreement in JoyID…");

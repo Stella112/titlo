@@ -5,7 +5,7 @@ import {
   MAX_FINAL_EXPIRY_DELTA_MS, MIN_FINAL_EXPIRY_DELTA_MS,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { allocate, receiptHash, signReceiptEvent, type ReceiptEvent, anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { closeMessage, allocate, receiptHash, signReceiptEvent, type ReceiptEvent, anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import { enterCode, issueCode, newPaygo, paygoKey } from "./paygo.js";
@@ -375,6 +375,29 @@ export class TitloService {
     return { agreement_id: a.id, buyer_node_pubkey: nodePubkey };
   }
 
+  hubNode?: FiberClient;
+  /**
+   * The buyer lost the phone that held a channel. The request is signed by that phone's node key (it is in the
+   * buyer's backup), so nobody else can close it. The hub then closes with its own latest state; the buyer's side
+   * stays locked to the buyer's key on CKB, and Titlo cannot take it.
+   */
+  async closeOldChannel(id: string, b: { channel_id: string; at: string; signature: string }) {
+    const a = this.must(id);
+    if (!this.hubNode) throw new ApiError("not_found", "closing old channels is switched off on this server");
+    if (!a.buyerPubkey) throw new ApiError("invalid_input", "this agreement has no payment node yet");
+    if (!(Math.abs(Date.now() - Date.parse(b.at)) < 10 * 60_000)) throw new ApiError("not_authorised", "the request is too old; try again");
+    const identity = a.buyerPubkey.startsWith("0x") ? a.buyerPubkey : `0x${a.buyerPubkey}`;
+    const ok = await ccc.Signer.verifyMessage(closeMessage(id, b.channel_id, b.at), new ccc.Signature(b.signature, identity, ccc.SignerSignType.CkbSecp256k1)).catch(() => false);
+    if (!ok) throw new ApiError("not_authorised", "not signed by this agreement's payment node");
+    const { channels } = await this.hubNode.listChannels({ pubkey: a.buyerPubkey.replace(/^0x/, ""), include_closed: true });
+    const ch = channels.find((c) => c.channel_id.toLowerCase() === b.channel_id.toLowerCase());
+    if (!ch) throw new ApiError("not_found", "the hub has no such channel with this node");
+    if (channelStateName(ch.state) !== "ChannelReady") return { channel_id: ch.channel_id, closing: true, already: true };
+    if (ch.pending_tlcs.length) throw new ApiError("invalid_input", "a payment is still being held in this channel; it has to be settled or given back first");
+    await this.hubNode.forceClose(ch.channel_id);
+    return { channel_id: ch.channel_id, closing: true, already: false };
+  }
+
   /**
    * Testnet only: once per agreement, the lender wallet sends starter CKB to the buyer's browser-node key
    * so it can open its own channel to the hub (logged demo fallback for JoyID external funding).
@@ -388,9 +411,10 @@ export class TitloService {
     try { lock = (await ccc.Address.fromString(address, this.ckb.client)).script; }
     catch { throw new ApiError("invalid_input", "not a CKB testnet address"); }
     // tNGN agreement: also mint tNGN (lender = issuer, owner mode) to the buyer's node so it can open a tNGN channel.
-    // At least 1,500 tNGN (the hub auto-accepts tNGN channels from 1,000 tNGN), and enough for the whole HP price.
+    // At least 2,500 tNGN: enough for the whole price, and what is left after a demo can still open a new channel
+    // (the hub auto-accepts tNGN channels from 1,000 tNGN).
     const udt = this.udtOf(a);
-    const tngnUnits = udt ? (BigInt(a.hpPrice) * 11n / 10n > 150_000n ? BigInt(a.hpPrice) * 11n / 10n : 150_000n) : 0n;
+    const tngnUnits = udt ? (BigInt(a.hpPrice) * 11n / 10n > 250_000n ? BigInt(a.hpPrice) * 11n / 10n : 250_000n) : 0n;
     const run = async () => {
       const tx = ccc.Transaction.from({
         outputs: [{ lock, capacity: NODE_FUNDING_SHANNONS }, ...(udt ? [{ lock, type: { codeHash: udt.code_hash, hashType: udt.hash_type, args: udt.args }, capacity: 150n * 100_000_000n }] : [])],

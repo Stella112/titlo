@@ -89,9 +89,10 @@ check("rebate keysend in tNGN reached buyer", c3.local - c2.local === 10n * NAIR
 
 // final instalment (burnt hold hash -> 2 links) -> title + tNGN deposit released
 const st3 = await api("GET", `/agreements/${ag.id}/status`);
-const invF = await api("POST", `/agreements/${ag.id}/invoices`, tok, { units: st3.min_units_next_invoice });
+const rest = 4 - st3.units_credited; // a cancelled hold burns nothing now, so every unpaid day is still to pay
+const invF = await api("POST", `/agreements/${ag.id}/invoices`, tok, { units: rest });
 const pF = await settled((await payInv(invF.invoice)).payment_hash);
-check(`final ${st3.min_units_next_invoice} instalment links paid in tNGN`, pF.status === "Success");
+check(`final ${rest} instalment links paid in tNGN`, pF.status === "Success");
 const rel = await until("title released", async () => { const t = (await api("GET", `/agreements/${ag.id}/onchain`)).title; return t?.release_tx ? t : null; }, 900_000, 5000);
 log(`RELEASE ${EXPLORER}${rel.release_tx}`);
 const s = await findSpore(client, rel.spore_id);

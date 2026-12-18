@@ -1099,4 +1099,30 @@ E2E RESULT: PASS
 
 **Live tests still running at 12:07 UTC when the server stopped answering:** `e2e-tngn` (hold cancel seen passing), `e2e-title` PASS, `e2e-cooling` part A PASS. `e2e-chain` result not seen.
 
-**Second outage from about 12:11 UTC:** ports accept connections but SSH and the site do not answer. Nothing above is deployed yet.
+**Second outage, about 12:12-12:41 UTC. Cause found in the logs:** the 11:17 memory crash made `systemd-networkd` mark the network card as failed at 11:24:56, so its address was not renewed and ran out about an hour later. Memory and CPU were fine. The reboot at 12:41 fixed it. Prism was stopped again afterwards.
+
+**Deployed 12:44 UTC. Live, seen passing:**
+- `e2e-features.ts` PASS 12:44:59-12:47:23, agreement `0xb310e99f...5fa5e2`: agent payment, held day given back, grace, the same rebate twice at once paid once, Protected record `0x963970f9...aede`, rights pack in 4 languages, dispute record `0x44526fe8...9d0e`, share and withdraw, real AI replies in 4 languages.
+- `e2e-cooling` PASS. `e2e-tngn` PASS (13:10). `e2e-chain` PASS (13:20:46). `e2e-live` PASS (13:22:20).
+- Two old test scripts were wrong, not the product: `e2e-tngn` still expected a cancelled hold to burn a day, and `e2e-chain` did not switch off the default cooling-off.
+
+## Own-wallet channel funding and money recovery, 2026-12-18 ("build it")
+
+**Plan:** fund the channel from the buyer's wallet with `open_channel_with_external_funding`; recover an old channel's money after a restore. Gate: both on testnet with a browser node.
+
+**Facts checked in source**
+- `docs/external-funding.md`, `open_channel_with_external_funding`, `submit_signed_funding_tx`, `shutdown_channel` (rpc README, v0.10.1).
+- Channel keys come from random data, not from the node key (`generate_channel_seed`), so a backup must hold them. Only the settlement key is saved: it can claim the buyer's side and cannot publish a state. It is found by checking Fiber's own derivation (`InMemorySigner::generate_from_seed`).
+- Claim rules: `fiber-scripts` `contracts/commitment-lock/src/main.rs` on `main` matches the 57 and 58 byte args that v0.10.1 writes. The commit named in `tests/deploy/contracts/README.md` is an older layout.
+- For a tNGN channel, the side that settles first (the hub) takes the spare CKB.
+
+**Bugs the browser run found (all were on the public site)**
+- The browser node could not start: "Tag not resolved for Boolean value" when writing its settings. Fixed, `node-config-test.mjs`.
+- The page said "ready" while the channel was still `AwaitingChannelReady`, so the first payment failed. Fixed.
+- JoyID's popup cannot open from the isolated payment page, so "Release my deposit" moved to the signing tab.
+
+**Live, in the browser pane (local web app, live API and hub, a throwaway key in place of JoyID)**
+- Agreement `0x20be7038...375a`: wallet-funded channel, funding tx `0x7fe70931c8b8ce836cfe9590b5b83902ab91d16bddc444b122ee7acd26ea37f7`; 3 days paid in tNGN; backup saved; keys and database deleted; restored; hub asked to close, close tx `0x68962d74b2850d75132ff3cb0abf09cee279d64b7b7cdc3b5234be4ef1c23890`. The claim opens after one epoch (about 4 hours), about 17:10 UTC.
+- Agreement `0x3cff0b0f...70a3`, with the restored key: ordinary channel, 1 day paid, channel closed by agreement (2,399.90 tNGN back in about 40 s), reopened with that, 1 more day paid, product returned, deposit released `0x82d25677bedaf6d80bf4e88dd518aacc9adee86ab979613ba0ee3df1a70eaeee`.
+
+**Offline:** ckb vitest 21/21, `backup-test` 7/7, `features-test` PASS.

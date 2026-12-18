@@ -50,10 +50,10 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 | | What |
 |---|---|
 | **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Solar codes. |
-| **Tested in a desktop browser, not on a phone** | Payment from the Fiber node inside the page (in CKB). Lender, union, investor and asset pages. |
-| **Implemented, not fully tested** | JoyID on a phone. tNGN payments from the browser node. Passkey-protected key and restore on a second phone. Read aloud in each language. |
+| **Tested in a desktop browser, not on a phone** | Payment from the Fiber node inside the page, in CKB and tNGN. Channel funded from the buyer's own wallet (a test key stood in for JoyID). Backup and restore with a passphrase. Taking money out of a channel and reopening. Lender, union, investor and asset pages. |
+| **Implemented, not fully tested** | JoyID on a phone. Getting money back from an old channel after losing the phone (closing is tested, the final claim is not). Passkey-protected key and restore on a second phone. Read aloud in each language. |
 | **Simulated** | Bike controller, solar device, payment agent and cash. |
-| **Roadmap** | Real naira, physical devices, recovery of money inside an old payment channel, JoyID channel funding, other sectors, mainnet. |
+| **Roadmap** | Real naira, physical devices, other sectors, mainnet. |
 
 **Limits to know**
 - Refunds after settlement are voluntary payments by the lender. Nothing guarantees them.

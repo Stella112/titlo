@@ -7,6 +7,7 @@ export default {
   output: "standalone",
   transpilePackages: ["@titlo/core", "@titlo/ckb"],
   poweredByHeader: false,
+  experimental: { proxyTimeout: 180_000 }, // local rewrites only: some API calls wait for a CKB block
   // Local testing only: Caddy does this routing on the server.
   async rewrites() { return process.env.NODE_ENV === "development" ? [{ source: "/api/:path*", destination: "http://127.0.0.1:8840/api/:path*" }] : []; },
   async headers() {

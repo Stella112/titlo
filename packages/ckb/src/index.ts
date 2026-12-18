@@ -8,3 +8,4 @@ export * from "./statement";
 export { ccc } from "@ckb-ccc/core";
 export * from "./credential";
 export * from "./receiptlog";
+export * from "./recovery";

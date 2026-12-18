@@ -31,6 +31,7 @@ const routes: Route[] = [
   { m: "get", p: "/agreements/{id}/solar", a: "buyer", s: "Simulated solar device: OpenPAYGO codes issued for payments, and device state" },
   { m: "post", p: "/agreements/{id}/solar/code", a: "buyer", s: "Enter a 9-digit OpenPAYGO code on the simulated device", body: "solarCode" },
   { m: "post", p: "/agreements/{id}/tender", a: "buyer", s: "Older name for /attempts", body: "tender", ok: 201 },
+  { m: "post", p: "/agreements/{id}/channel/close", a: "buyer", s: "Lost phone: the hub closes the old channel with its latest state. Signed by the old payment node's key.", body: "closeChannel" },
   { m: "post", p: "/agreements/{id}/grace", a: "buyer", s: "Ask the lender for grace days (1–3, max 3 per agreement). The lender approves or declines.", body: "grace", ok: 201 },
   { m: "post", p: "/agreements/{id}/grace/{gid}/approve", a: "lender", s: "Approve a grace request; signs a day pass" },
   { m: "post", p: "/agreements/{id}/grace/{gid}/decline", a: "lender", s: "Decline a grace request" },

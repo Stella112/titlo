@@ -16,9 +16,9 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 |---|---|---|
 | **Payments** | | |
 | Instalment payment over Fiber, node to node (test buyer node → hub → lender) | Implemented, Tested | `e2e-live.ts`; Phase 3 and the security review run |
-| Instalment payment from the browser node (fiber-js 0.10.1 over WSS) | Implemented, Tested (by Claude in the browser pane, not yet on a phone) | Phase 5 evidence. Phone + JoyID run pending (Maris) |
+| Instalment payment from the browser node (fiber-js 0.10.1 over WSS) | Implemented, Tested live in a desktop browser | Not yet on a phone |
 | tNGN (testnet xUDT) payments, CKB-node buyer | Implemented, Tested | `e2e-tngn.ts`, Phase 9 gate |
-| tNGN payments from the browser node | Implemented, not tested | Needs the phone run |
+| tNGN payments from the browser node | Implemented, Tested live in a desktop browser | 18 December: payments of 3 days and 1 day, each receipt checked on the device. Not yet on a phone |
 | **Receipts and verification** | | |
 | Hash-chain receipt: v2 domain-separated chain, with masked invoices (C1, C14) | Implemented, Tested | Core vitest (58), `invoice-log-test.ts`, `e2e-live.ts`. An unpaid invoice reveals nothing and burns nothing: the same days can be invoiced again. Tag is `TITLO/chain/v2` with the agreement id in the seed step, not `TITLO_V1` in every step (Maris approved keeping it) |
 | Conditional (hold) invoices with independent random payment hashes | Implemented, Tested | `e2e-live.ts` (hold cancel, hold settle), `e2e-cooling.ts` |
@@ -37,7 +37,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | **On-chain records and title** | | |
 | Agreement / anchor / protected / refused-payment / return records as signed CKB data cells | Implemented, Tested | Phase 4 tx hashes |
 | Title Spore + deposit under titlo-lock v2: release only with x_N, to the buyer, same Spore identity and deposit | Implemented, Tested | ckb-debugger 28/28, including substitution and premature-release attacks. Live release on testnet `0x1f57b0d9…01ee` (v2 code cell `0x949ede12…453a`) |
-| Return: deposit back via lender + buyer co-sign (path b) | Implemented, Tested with a test key | JoyID signing of this tx not yet verified |
+| Return: deposit back via lender + buyer co-sign (path b) | Implemented, Tested live with a test key, now signed in the separate tab | JoyID signing of this tx not yet verified |
 | Lender reclaim after timeout (path c) | Implemented, debugger-tested only | Not run on chain (30-day timelock) |
 | **Statements and legal records** | | |
 | Statements of account (s.6 / s.9 / s.9(2) figures) | Implemented, Tested (arithmetic) | Lender-key-signed data summaries, **not** statutory notices. Statute wording not checked (UNVERIFIED) |
@@ -59,10 +59,11 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | **Onboarding** | | |
 | "Try the demo" button: a capped testnet agreement per visitor | Implemented, Tested (API flow live with a test key; button up to the JoyID step) | `e2e-demo.ts`, `demo-limits-test.ts`, `demo-route-test.ts`. Phone + JoyID run pending |
 | JoyID acceptance of the agreement | Implemented | Not yet run on a phone |
-| JoyID external channel funding | **Not built** | The demo funds the browser node from the lender wallet (labelled) |
+| Channel funded from the buyer's own JoyID wallet | Implemented, Tested live with a test key in place of the passkey | Fiber's external funding, signed in a separate tab (`/sign`) because JoyID needs a popup. JoyID itself not yet run on a phone. The other button still funds from the lender wallet |
 | Browser node key encrypted with WebAuthn PRF / passphrase | Implemented | Not tested on a phone |
-| Encrypted backup and restore (payment key, receipts, agreements) | Implemented, Tested offline with a passphrase | `apps/web/scripts/backup-test.ts`. Passkey restore on a second phone not tested |
-| Getting back money inside an old payment channel after restoring | **Not built** | The old channel must first be closed with the hub. A relative or agent can keep paying meanwhile |
+| Encrypted backup and restore (payment key, receipts, agreements, key to the open channel's money) | Implemented, Tested live in a desktop browser with a passphrase | `backup-test.ts`, and a wipe and restore on 18 December. Passkey restore on a second phone not tested |
+| Getting back money inside an old payment channel after restoring | Implemented. Close request tested live; **final claim not yet tested** | The hub closes with its latest state, then CKB makes everyone wait about 4 hours. Needs a backup made while the channel was open, and the hub's help. The hub takes the spare CKB of a tNGN channel; the buyer gets the tokens and the rest |
+| Taking the money out of a channel and opening a new one | Implemented, Tested live in a desktop browser | 2,399.90 tNGN (testnet) came out and paid again from the new channel |
 | **Other** | | |
 | Investor export and checking page (`/investor`) | Implemented, Tested live in a desktop browser: an honest row passes, an inflated and a forged one fail | Each latest receipt is checked against CKB in the investor's browser |
 | Asset page (`/p/<id>`), opened by the code on the bike or kit | Implemented, Tested live in a desktop browser | Paid, refunded and refused totals; checks the Protected record on CKB in the browser |

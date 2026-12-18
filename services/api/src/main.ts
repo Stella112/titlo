@@ -28,6 +28,8 @@ if (existsSync(tngnFile)) svc.tngn = JSON.parse(readFileSync(tngnFile, "utf8")).
 svc.demoLimits = demoLimitsFromEnv(process.env);
 // Simulated POS agent: Titlo's own test node pays demo invoices (real Fiber testnet payment, pretend cash).
 if (process.env.AGENT_RPC_URL) svc.agent = new FiberClient(process.env.AGENT_RPC_URL);
+// The hub's RPC, used only to close a channel whose owner lost the phone and proved it with the old node key.
+if (process.env.HUB_RPC_URL) svc.hubNode = new FiberClient(process.env.HUB_RPC_URL);
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.
