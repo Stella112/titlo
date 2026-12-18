@@ -1228,3 +1228,7 @@ All three Fiber nodes run on one server, so these times leave out real network d
 **Corrections from the CBN regulations** (PDF read): section 9.1(b) lists non-custodial wallet services among those that need a licence, and section 16.1 sets 1 billion naira in capital. The description had implied that self-custody avoids this.
 
 **Market figures** were compared with public sources, listed in `docs/product.md`; seven were corrected or attributed.
+
+**Deployed `20261218200541` and rechecked (20:07 to 20:12 UTC).** `e2e-side.ts` PASS in 15 s. Public MCP: 16 tools, new statement wording, live status correct. `POST /audit` without payment gives 402. Pages answer 200.
+- `e2e-features.ts` did **not** pass after this deploy: it stops at its first step, because the demo button refuses new agreements ("the testnet wallet needs a top-up"). Its last pass was 19:48 UTC, before these wording changes; `features-test.ts` and `legal-text-test.ts` cover the changed code offline.
+- Cause: tonight's live test runs took the lender wallet from 55,000 to 27,948 free CKB, and five recent test demos still hold money back until 20:55 to 21:50. The wallet needs a faucet top-up; the limits were left as they are.

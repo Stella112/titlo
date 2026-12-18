@@ -68,7 +68,7 @@ Webhook signature guide: `docs/webhooks.md`.
 curl -X POST https://titlo.xyz/api/v1/demo/agreements
 ```
 
-Limits (`limit_exceeded`, 422), set by `DEMO_PER_DAY` (20), `DEMO_PER_ADDRESS` (5), `DEMO_WALLET_FLOOR_CKB` (20000) and `DEMO_RESERVE_CKB` (6000). `DEMO_PER_DAY=0` switches it off. A demo not accepted within 24 hours expires. A demo can record 2 tenders.
+Limits (`limit_exceeded`, 422), set by `DEMO_PER_DAY` (20), `DEMO_PER_ADDRESS` (5), `DEMO_WALLET_FLOOR_CKB` (10000) and `DEMO_RESERVE_CKB` (6000). `DEMO_PER_DAY=0` switches it off. A demo not accepted within 24 hours expires. A demo can record 2 tenders.
 
 ## Agreements priced in tNGN (testnet)
 
