@@ -29,6 +29,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const [bike, setBike] = useState<BikeState | null>(null);
   const [held, setHeld] = useState<HeldPayment[]>([]);
   const [retMsg, setRetMsg] = useState("");
+  const [logCheck, setLogCheck] = useState<{ ok: boolean; count: number; reason?: string } | null>(null);
   const node = useRef<FiberNode | null>(null);
   const hub = useRef<HubInfo | null>(null);
   const isTngn = () => a?.currency === "tNGN";
@@ -39,6 +40,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   useEffect(() => {
     setToken(buyerToken(id));
     reload().then((x) => setBike(initBike({ id: x.id, x0: x.x0, n: x.n, lenderPubkey: x.lenderCkbPubkey }))).catch((e) => setErr(e.message));
+    checkLog().catch(() => undefined);
     api("GET", "/hub").then((h) => (hub.current = h)).catch((e) => setErr(e.message));
     const saved = localStorage.getItem(`titlo:receipts:${id.toLowerCase()}`);
     if (saved) setPaid(JSON.parse(saved));
@@ -182,7 +184,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       setBusy(`Requesting invoice for ${units} day(s)…`);
       // A cancelled/expired invoice burns its hash forever; if this day count hits a burnt hash, step up
       // to the next payable count (the extra link is priced in, CLAUDE.md §6.1) and show the real amount.
-      let inv: { invoice: string; payment_hash: string; amount: string; link_index: number; units: number; kind?: string; cooling_off_ends_at?: string } | null = null;
+      let inv: { invoice: string; payment_hash: string; amount: string; link_index: number; units: number; nonce?: string; kind?: string; cooling_off_ends_at?: string } | null = null;
       for (let u = units; u < units + 5 && !inv; u++) {
         try { inv = await api("POST", `/agreements/${id}/invoices`, { token: token!, body: { units: u } }); }
         catch (e) { if ((e as { code?: string }).code !== "invoice_exists") throw e; log(`${u} day(s) not payable (burnt hash) → trying ${u + 1}`); }
@@ -220,6 +222,10 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       }
       if (p.status !== "Success") throw new Error(`payment ${p.status}${p.failed_error ? ": " + p.failed_error : ""}`);
       let link: string | undefined = p.payment_preimage;
+      if (link && inv.nonce) { // masked invoice: remove the public pad to get the ownership link
+        const { unmaskPreimage } = await import("@titlo/core");
+        link = await unmaskPreimage(link as `0x${string}`, id as `0x${string}`, inv.nonce as `0x${string}`);
+      }
       log(`payment Success ${String(s.payment_hash).slice(0, 18)}… preimage ${link ? "received from own node" : "missing in get_payment"}`);
       if (!link) link = await linkFor(s.payment_hash);
       if (!link) throw new Error("no receipt preimage");
@@ -233,6 +239,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       setPaid((x) => [{ j: inv!.link_index, link: link!, paymentHash: s.payment_hash, units: inv!.units, amount: inv.amount, at: new Date().toISOString(), bike: v.ok ? "unlocked" : v.reason }, ...x]);
       await reload();
       await refreshChannel();
+      checkLog().catch(() => undefined);
     } catch (e) { setErr((e as Error).message); }
     setBusy("");
   }
@@ -265,6 +272,25 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       await new Promise((res) => setTimeout(res, 1500));
     }
     return { ok: false as const, reason: "no credential issued yet" };
+  }
+
+  async function refused() {
+    if (!confirm("Record that the lender refused today's payment? The record on CKB testnet is public and cannot be deleted.")) return;
+    setErr(""); setBusy("Recording the refused payment…");
+    try {
+      const r = await api<{ txHash?: string }>("POST", `/agreements/${id}/attempts`, { token: token!, body: { amount: a!.unitPrice, method: "fiber" } });
+      setRetMsg("Refused payment recorded."); log(`refused payment recorded on CKB ${r.txHash ?? ""}`);
+      await checkLog();
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+  /** Check the lender-signed receipt log in this browser: signatures, order, links between entries. */
+  async function checkLog() {
+    const t = buyerToken(id); if (!t) return;
+    const r = await api<{ log: import("@titlo/ckb").SignedReceiptEvent[]; log_head: string | null; lender_pubkey: string }>("GET", `/agreements/${id}/receipts`, { token: t });
+    if (!r.log?.length) return;
+    const { verifyReceiptLog } = await import("@titlo/ckb");
+    setLogCheck(await verifyReceiptLog(r.log, r.lender_pubkey, id, r.log_head ?? undefined));
   }
 
   async function returnProduct() {
@@ -310,21 +336,22 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const mode = bike ? bikeMode(bike) : "locked";
   return (
     <main>
-      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Fiber testnet (Fibt) · {a.currency === "tNGN" ? "tNGN (testnet)" : "testnet CKB"}</span></div>
+      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Fiber testnet (Fibt) · {a.currency === "tNGN" ? "tNGN (testnet), not redeemable" : "testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
       <div className="card">
         <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${(a.threshold.num / a.threshold.den) * 100}%` }} /></div>
         <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} · {st.units_credited ?? st.units_paid}/{a.n} days credited {st.protected && <span className="badge ok">Protected</span>}</p>
       </div>
 
-      <div className="card">
+      {BigInt(st.recovery_pending ?? "0") > 0n && <p className="badge testnet">Recovery pending: {money(st.recovery_pending!, a.currency)}. The lender sent it; it is not yours until it arrives.</p>}
+      {a.assetType === "solar" ? <a className="btn secondary" href={`/sim/solar/${id}`}>Open my solar device and codes (simulated)</a> : <div className="card">
         <div className="badges"><span className="badge sim">Simulated</span> bike controller</div>
         <div className="bike">🏍️</div>
         <p className="big" style={{ textAlign: "center" }}>
-          {mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : "Locked"}
+          {mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : mode === "lock-when-stopped" ? "Will lock when stopped" : "Locked"}
         </p>
         {bike && bike.paidUntil > 0 && <p className="muted" style={{ textAlign: "center" }}>Paid until {new Date(bike.paidUntil).toLocaleString()} · last verified link j={bike.jLast}</p>}
-      </div>
+      </div>}
 
       {token && !st.completed && <button className="secondary" disabled={!!busy} onClick={grace}>Request a grace day (lender-signed day pass)</button>}
       {!token && <p className="badge bad">Open your lender&apos;s link first (buyer key missing).</p>}
@@ -356,6 +383,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
             <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
             <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
           </div>
+          {held.filter((h) => !st.holds_pending?.some((x) => x.day === h.j)).length > 0 && <p className="badge testnet">Recovery pending or settling: waiting for your own node to confirm</p>}
           {held.length > 0 && <p className="muted">Held in cooling-off: {held.map((h) => `${h.units} day(s) (link ${h.j})`).join(", ")}. Receipts arrive when the lender settles.</p>}
           {busy && <p className="muted">{busy}</p>}
         </div>
@@ -375,6 +403,15 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           {retMsg && <p className="muted">{retMsg}</p>}
         </div>
       )}
+
+      {token && !st.completed && !st.returned_at && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Lender refused your payment?</h2>
+          <p className="muted">Save a dated record of today&apos;s attempt on CKB testnet. It is your own statement: evidence that you tried, not a payment, and it does not change your balance.</p>
+          <button className="secondary" disabled={!!busy} onClick={refused}>Record a refused payment</button>
+        </div>
+      )}
+      {logCheck && <p className={logCheck.ok ? "badge ok" : "badge bad"}>{logCheck.ok ? `Payment record checked on this phone: ${logCheck.count} signed entries, none missing or changed` : `Payment record problem: ${logCheck.reason}`}</p>}
 
       <TitleCard id={id} />
 

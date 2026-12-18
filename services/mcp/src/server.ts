@@ -82,6 +82,11 @@ export function buildServer(defaultToken?: string): McpServer {
     inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
   }, wrap(async (a: { agreement_id: string }, token) => ok(await api("GET", `/agreements/${a.agreement_id}/statement`, token))));
 
+  s.registerTool("titlo_check_contract", {
+    title: "Check a contract (AI guidance)", description: "Public, advisory. Reads instalment contract text: prices, fees, true total cost, mismatched totals, clauses to question and proposed corrections. Every figure is quoted from the text and the sums are done in code, not by the AI. AI guidance, not legal advice. Nothing is stored.",
+    inputSchema: { text: z.string().min(80).max(20_000).describe("The full contract text") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { text: string }) => ok(await api("POST", "/contracts/check", undefined, { text: a.text }))));
+
   // ---------- buyer ----------
   s.registerTool("titlo_request_invoice", {
     title: "Request an instalment invoice (buyer)",

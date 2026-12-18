@@ -69,5 +69,7 @@ export interface Status {
   cooling_off?: { days: number; ends_at: string; active: boolean };
   returned_at?: string | null;
   deposit_returned_tx?: string | null;
+  /** Refund sent by the lender's node but not confirmed yet. */
+  recovery_pending?: string;
 }
 export interface Receipt { j: number; link: string; paymentHash: string; units: number; amount: string; paidAt: string }

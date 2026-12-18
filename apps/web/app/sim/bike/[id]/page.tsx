@@ -1,7 +1,7 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { api, type Agreement } from "@/lib/api";
-import { applyCredential, applyDayPass, bc, bikeMode, initBike, loadBike, type BikeState } from "@/lib/bike";
+import { applyCredential, applyDayPass, bc, bikeMode, initBike, loadBike, setMoving, type BikeState } from "@/lib/bike";
 
 export default function BikeSim({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -35,7 +35,9 @@ export default function BikeSim({ params }: { params: Promise<{ id: string }> })
       <h1>Bike controller</h1>
       <div className="card" style={{ textAlign: "center" }}>
         <div className="bike">🏍️</div>
-        <p className="big">{mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : "Locked"}</p>
+        <p className="big">{mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : mode === "lock-when-stopped" ? "Will lock when stopped" : "Locked"}</p>
+        <button className="secondary" disabled={mode === "locked"} onClick={() => setS(setMoving(id, !s?.moving))}>{s?.moving ? "Stop the bike" : "Ride the bike"}</button>
+        <p className="muted">{s?.moving ? "Moving. The controller never locks a moving bike." : "Stopped."}</p>
         {s && <p className="muted">Credited {s.jLast} of {s.n} days{s.paidUntil > 0 ? ` · access until ${new Date(s.paidUntil).toLocaleString()}` : ""}</p>}
       </div>
       <div className="card">

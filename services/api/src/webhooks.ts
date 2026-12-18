@@ -9,7 +9,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { ApiError } from "./errors.js";
 
-export const EVENT_TYPES = ["payment.received", "hold.settled", "hold.cancelled", "hold.expired", "return.requested", "tender.recorded", "protected.reached", "title.released"] as const;
+export const EVENT_TYPES = ["payment.received", "hold.settled", "hold.cancelled", "hold.expired", "return.requested", "attempt.recorded", "protected.reached", "title.released"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 interface Sub { id: string; url: string; secret: string; events: EventType[]; createdAt: string }
 export interface Delivery { id: string; sub: string; type: EventType; attempts: number; status: number | string; at: string }

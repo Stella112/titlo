@@ -23,10 +23,14 @@ export interface InvoiceRec {
   cooling?: boolean;
   /** Lender-signed day pass issued when a cooling-off hold is received (the asset runs while money is held). */
   dayPass?: unknown;
+  /** When the lender's node first reported a hold as received. */
+  receivedAt?: string;
   closedAt?: string;
   closeReason?: string;
   /** v2 hold: independent random preimage (encrypted like the seed); its hash is not a chain link. */
   holdPreimageEnc?: string;
+  /** Masked chain invoice (C14): public nonce; preimage = x_j XOR pad(agreement id, nonce). */
+  nonce?: Hex32;
 }
 
 /** Payment receipt: proof that a payment settled. `paymentPreimage` is the Fiber preimage (x_j for normal invoices, an
@@ -89,6 +93,10 @@ export interface AgreementRec {
   returnedAt?: string;
   /** Created by the public "Try the demo" button (src/demo.ts limits apply). */
   demo?: true;
+  /** Solar agreements: OpenPAYGO codes and the simulated device's state. */
+  paygo?: import("./paygo.js").PaygoState;
+  /** Append-only, lender-signed, hash-linked receipt log (packages/ckb/src/receiptlog.ts). */
+  log?: import("@titlo/ckb").SignedReceiptEvent[];
 }
 
 interface Data { version: 1; agreements: Record<string, AgreementRec> }

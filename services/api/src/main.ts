@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { FiberClient } from "@titlo/fiber";
 import { ccc, testnetClient } from "@titlo/ckb";
+import { ContractAuditor } from "./ai.js";
 import { loadConfig } from "./config.js";
 import { demoLimitsFromEnv } from "./demo.js";
 import { buildServer } from "./server.js";
@@ -49,5 +50,5 @@ const webhooks = new Webhooks(process.env.WEBHOOKS_FILE ?? `${dataDir}/webhooks.
 await webhooks.load();
 svc.webhooks = webhooks;
 
-const app = buildServer(svc, { buyer: cfg.bearerBuyer }, audit, webhooks);
+const app = buildServer(svc, { buyer: cfg.bearerBuyer }, audit, webhooks, new ContractAuditor(process.env.FORTYTWO_API_KEY));
 await app.listen({ port: cfg.port, host: cfg.host });

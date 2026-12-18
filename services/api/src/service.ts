@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
-  accessUntil, applyCredit, applyPaid, chainInvoiceParams, chainRoot, holdInvoiceParams, linkAt, markIssued, minUnits, newChainState,
+  maskLink, nonceTag, accessUntil, applyCredit, applyPaid, chainInvoiceParams, chainRoot, holdInvoiceParams, linkAt, markIssued, minUnits, newChainState,
   planHold, planInvoice, priceFor, reconcile, sha256, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan, type LedgerEntry,
   MAX_FINAL_EXPIRY_DELTA_MS, MIN_FINAL_EXPIRY_DELTA_MS,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { allocate, receiptHash, signReceiptEvent, type ReceiptEvent, anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
+import { enterCode, issueCode, newPaygo, paygoKey } from "./paygo.js";
 import { checkDemoLimits, demoExpired, DEMO_TENDERS_MAX, type DemoLimits, KeyedLock } from "./demo.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 import type { EventType, Webhooks } from "./webhooks.js";
@@ -150,7 +151,10 @@ export class TitloService {
   unitsCredited(a: AgreementRec) { return reconcile(this.ledger(a), a.n).net; }
 
   /** Issue the next lender-signed access credential from the reconciled ledger. Never from a raw receipt. */
-  private async issueCredential(a: AgreementRec, reason: string, delta: { creditUnits?: number; debitUnits?: number; endNow?: boolean }) {
+  private issueCredential(a: AgreementRec, reason: string, delta: { creditUnits?: number; debitUnits?: number; endNow?: boolean }) {
+    return this.locks.run(`cred:${a.id}`, () => this.issueCredentialNow(a, reason, delta)); // one at a time: seq must increase
+  }
+  private async issueCredentialNow(a: AgreementRec, reason: string, delta: { creditUnits?: number; debitUnits?: number; endNow?: boolean }) {
     const t = Date.now();
     const prev = a.access?.until ?? 0;
     const until = delta.endNow ? t : accessUntil(prev, t, delta);
@@ -161,6 +165,88 @@ export class TitloService {
     await this.store.save();
     return credential;
   }
+  /**
+   * Append every not-yet-recorded payment event to the signed receipt log. Derived from stored state and keyed, so it
+   * is safe to call at any time: a crash or a repeat never loses or duplicates an entry.
+   */
+  syncLog(a: AgreementRec) {
+    return this.locks.run(`log:${a.id}`, async () => {
+      const log = (a.log ??= []);
+      const have = new Set(log.map((e) => e.key));
+      type Cand = Pick<ReceiptEvent, "type" | "key" | "payment_hash" | "amount" | "units" | "allocation" | "at">;
+      const c: Cand[] = [];
+      const t = a.onchain.title;
+      if (t && BigInt(a.deposit) > 0n) c.push({ type: "deposit", key: `deposit:${t.mintTx}`, payment_hash: null, amount: a.deposit, units: 0, allocation: allocate({ deposit: a.deposit }), at: a.acceptance?.at ?? a.createdAt });
+      for (const x of a.invoices.filter((x) => x.kind === "hold" && (x.receivedAt || x.state === "Received")))
+        c.push({ type: "held", key: `held:${x.paymentHash}`, payment_hash: x.paymentHash, amount: x.amount, units: x.units, allocation: allocate({}), at: x.receivedAt ?? x.createdAt });
+      for (const r of a.receipts) c.push({ type: "paid", key: `paid:${r.paymentHash}`, payment_hash: r.paymentHash, amount: r.amount, units: r.units, allocation: allocate({ ownership: r.amount }), at: r.paidAt });
+      for (const r of a.refunds) {
+        const units = r.units ?? a.invoices.find((x) => x.paymentHash === r.paymentHash)?.units ?? 0;
+        if (r.kind === "hold_cancel") c.push({ type: r.reason === "hold_expired" ? "expired" : "cancelled", key: `released:${r.paymentHash}`, payment_hash: r.paymentHash, amount: r.amount, units, allocation: allocate({}), at: r.at });
+        else if (r.status === "Success") c.push(r.kind === "keysend"
+          ? { type: "refunded", key: `refunded:${r.paymentHash}`, payment_hash: r.paymentHash, amount: r.amount, units: r.units ?? 0, allocation: allocate({ refund: r.amount }), at: r.at }
+          : { type: "rebated", key: `rebated:${r.paymentHash}`, payment_hash: r.paymentHash, amount: r.amount, units: 0, allocation: allocate({ rebate: r.amount }), at: r.at });
+      }
+      for (const x of a.tenders) c.push({ type: "attempt_refused", key: `attempt:${x.id}`, payment_hash: null, amount: x.amount, units: 0, allocation: allocate({}), at: x.at });
+      const add = c.filter((x) => !have.has(x.key)).sort((x, y) => x.at.localeCompare(y.at));
+      for (const x of add) {
+        const prev = log.length ? await receiptHash(log[log.length - 1]!) : null;
+        log.push(await signReceiptEvent(this.ckb, { v: "titlo-receipt-v1", agreement_id: a.id, agreement_version: `${this.ver(a)}:${a.x0}`, seq: log.length + 1, currency: a.currency ?? "CKB", ...x, prev }));
+      }
+      if (add.length) await this.store.save();
+      return log;
+    });
+  }
+  /** Solar only: one code per payment (held or settled, whichever comes first), a lock code on return, a permanent one at the end. */
+  private syncCodes(a: AgreementRec) {
+    if (a.assetType !== "solar" || !a.acceptance) return Promise.resolve();
+    return this.locks.run(`log:${a.id}`, async () => {
+      const s = (a.paygo ??= newPaygo());
+      const n = s.codes.length, k = paygoKey(this.seed(a), a.id);
+      const days = [...a.invoices.filter((x) => x.cooling && x.state === "Received"), ...a.receipts].map((x) => ({ key: `pay:${x.paymentHash}`, units: x.units, at: "paidAt" in x ? x.paidAt : x.receivedAt ?? now() })).sort((x, y) => x.at.localeCompare(y.at));
+      if (!a.returnedAt) for (const d of days) issueCode(s, k, { key: d.key, kind: "add_days", days: d.units, at: d.at });
+      if (a.returnedAt) issueCode(s, k, { key: "return", kind: "lock", at: a.returnedAt });
+      else if (this.unitsCredited(a) === a.n) issueCode(s, k, { key: "complete", kind: "unlock_forever", at: now() });
+      if (s.codes.length !== n) await this.store.save();
+    });
+  }
+  private solar(id: string) {
+    const a = this.must(id);
+    if (a.assetType !== "solar") throw new ApiError("invalid_input", "this agreement is not for a solar device");
+    return a;
+  }
+  async solarCodes(id: string) {
+    const a = this.solar(id);
+    await this.syncCodes(a);
+    const d = a.paygo?.device;
+    return { simulated: true, codes: a.paygo?.codes ?? [], device: { until: d?.until ?? 0, permanent: d?.permanent ?? false } };
+  }
+  async solarEnter(id: string, code: string) {
+    const a = this.solar(id);
+    await this.syncCodes(a);
+    const s = (a.paygo ??= newPaygo());
+    const r = enterCode(s, paygoKey(this.seed(a), a.id), code);
+    await this.store.save();
+    return { ...r, simulated: true, device: { until: s.device.until, permanent: s.device.permanent } };
+  }
+  async receiptLog(id: string) {
+    const a = this.must(id);
+    const log = await this.syncLog(a);
+    return { log, log_head: log.length ? await receiptHash(log[log.length - 1]!) : null, lender_pubkey: a.lenderCkbPubkey };
+  }
+  /** A refund or rebate that was still travelling: ask our node for the final result ("Recovery pending" until then). */
+  private async refreshRefunds(a: AgreementRec) {
+    for (const r of a.refunds.filter((x) => x.kind !== "hold_cancel" && (x.status === "Created" || x.status === "Inflight"))) {
+      const { status } = await this.fiber.getPayment(r.paymentHash);
+      if (status === r.status) continue;
+      r.status = status;
+      const ret = a.returns.find((x) => x.refundPaymentHash === r.paymentHash);
+      if (ret) ret.status = status === "Success" ? "refunded" : `refund_${status.toLowerCase()}`;
+      await this.store.save();
+      if (status === "Success" && r.units) await this.issueCredential(a, "refund confirmed", a.returnedAt ? { endNow: true } : { debitUnits: r.units });
+    }
+  }
+
   /** Buyer: the latest device-access credential. */
   credential(id: string) {
     const a = this.must(id);
@@ -325,7 +411,7 @@ export class TitloService {
   private demoAddr = { day: "", n: new Map<string, number>() };
 
   /** Public "Try the demo": a fresh tNGN agreement for one visitor, within the caps in src/demo.ts. */
-  createDemo(address: string) {
+  createDemo(address: string, asset: "bike" | "solar" = "bike") {
     return this.locks.run("demo", async () => {
       const l = this.demoLimits;
       if (!l || l.perDay < 1 || !this.tngn) throw new ApiError("not_found", "the public demo is switched off");
@@ -335,7 +421,7 @@ export class TitloService {
       const demos = this.store.all().filter((a) => a.demo).map((a) => ({ createdAt: a.createdAt, accepted: !!a.acceptance, funded: !!a.nodeFunding }));
       checkDemoLimits(l, demos, used, await this.ckb.getBalance());
       // 7 x 100 tNGN + 100 deposit: Protected after 3 days paid, complete after 7. Small, to spare hub liquidity.
-      const a = await this.createAgreement({ assetType: "bike", assetDescription: "Demo motorbike (testnet)", n: 7, currency: "tNGN",
+      const a = await this.createAgreement({ assetType: asset, assetDescription: asset === "solar" ? "Demo solar home kit (testnet)" : "Demo motorbike (testnet)", n: 7, currency: "tNGN",
         coolingOffDays: 0, unitPrice: 10_000n, cashPrice: 70_000n, hpPrice: 80_000n, deposit: 10_000n, demo: true });
       this.demoAddr.n.set(address, used + 1);
       return { id: a.id, buyer_token: a.buyerToken, network: "testnet" };
@@ -415,9 +501,11 @@ export class TitloService {
     const hp = BigInt(a.hpPrice);
     // s.9: "paid or tendered" (docs/product.md). The on-chain Protected cell is written only when receipts alone reach it.
     const s9 = s9Status(this.statementInput(a));
-    const isProtected = s9.reached;
+    const isProtected = s9.reached_by_receipts_alone; // a buyer-declared payment attempt is evidence, not payment (C9)
     let next: number | null = null;
-    try { next = minUnits(this.planBase(a), this.ver(a)); } catch { next = null; }
+    const pb = this.planBase(a);
+    // v2 invoices are masked with a fresh nonce: an unpaid one burns nothing, so one unit is always payable (C14).
+    try { next = this.ver(a) === 2 ? (pb.last < a.n ? 1 : null) : minUnits(pb, 1); } catch { next = null; }
     const led = reconcile(this.ledger(a), a.n);
     return {
       agreement_id: a.id,
@@ -431,6 +519,8 @@ export class TitloService {
       units_total: a.n,
       instalments_paid: paid.toString(),
       refunded: refunded.toString(),
+      // Sent by the lender's node but not confirmed yet: "Recovery pending".
+      recovery_pending: a.refunds.filter((r) => r.kind !== "hold_cancel" && (r.status === "Created" || r.status === "Inflight")).reduce((s, r) => s + BigInt(r.amount), 0n).toString(),
       deposit: a.deposit,
       total_paid: total.toString(),
       hp_price: a.hpPrice,
@@ -485,6 +575,8 @@ export class TitloService {
     // settled together at the window end or all cancelled on a return, so their chain links never split.
     const cooling = kind === "normal" && this.inCooling(a);
     const blocked = () => {
+      // One chain invoice at a time: a payment still settling must be credited before the next one is planned.
+      if (a.invoices.some((x) => x.kind === "normal" && x.state === "Received")) throw new ApiError("hold_pending", "a payment is still settling; try again in a few seconds");
       const r = a.invoices.filter((x) => x.kind === "hold" && x.state === "Received");
       return r.some((x) => !x.cooling) || (r.length > 0 && !cooling);
     };
@@ -494,7 +586,7 @@ export class TitloService {
     const v = this.ver(a);
     const seed = this.seed(a);
     const conditional = cooling || kind === "hold";
-    let plan: InvoicePlan, hash: Hex32, normalPreimage: Hex32 | undefined, holdPreimageEnc: string | undefined;
+    let plan: InvoicePlan, hash: Hex32, normalPreimage: Hex32 | undefined, holdPreimageEnc: string | undefined, nonce: Hex32 | undefined;
     if (v === 2) {
       if (conditional) {
         // Review pt 3: conditional invoices use an independent random payment hash, unrelated to the chain. The link is
@@ -507,9 +599,12 @@ export class TitloService {
         hash = await sha256(r);
         holdPreimageEnc = this.store.encryptSeed(r);
       } else {
-        plan = planInvoice(this.planBase(a), units, 2);
-        normalPreimage = await linkAt(seed, a.id, a.n, plan.preimageIndex, 2);
-        hash = await sha256(normalPreimage); // plain Fiber hash: not a chain link in v2
+        const base = this.planBase(a);
+        if (units < 1 || base.last + units > a.n) throw new ApiError("chain_exhausted", `only ${a.n - base.last} units remain`, { units });
+        plan = { units, preimageIndex: base.last + units, hashIndex: -1 };
+        nonce = bytesToHex(randomBytes(32)) as Hex32;
+        normalPreimage = await maskLink(await linkAt(seed, a.id, a.n, plan.preimageIndex, 2), a.id, nonce);
+        hash = await sha256(normalPreimage); // fresh per nonce and never a chain link
       }
     } else {
       plan = kind === "hold" ? planHold(a.chain) : planInvoice(this.planBase(a), units, 1);
@@ -517,7 +612,7 @@ export class TitloService {
       if (!conditional) normalPreimage = await linkAt(seed, a.id, a.n, plan.preimageIndex, 1);
     }
     const amount = priceFor(plan.units, BigInt(a.unitPrice));
-    const description = `Titlo ${a.assetType} ${a.id.slice(0, 10)} units ${plan.preimageIndex - plan.units + 1}-${plan.preimageIndex} (testnet)`;
+    const description = `Titlo ${a.assetType} ${a.id.slice(0, 10)} units ${plan.preimageIndex - plan.units + 1}-${plan.preimageIndex} (testnet)${nonce ? ` ${nonceTag(nonce)}` : ""}`;
     const t0 = Date.now();
     const coolDeadline = this.coolingEnd(a) + COOLING_HOLD_MARGIN_MS;
     const params = cooling
@@ -540,7 +635,7 @@ export class TitloService {
           expiresAt: new Date(coolDeadline).toISOString(), holdDeadline: new Date(coolDeadline).toISOString(),
         }
       : {
-          paymentHash: hash, invoiceAddress: r.invoice_address, kind, units: plan.units, hashIndex: plan.hashIndex, ...(holdPreimageEnc ? { holdPreimageEnc } : {}),
+          paymentHash: hash, invoiceAddress: r.invoice_address, kind, units: plan.units, hashIndex: plan.hashIndex, ...(holdPreimageEnc ? { holdPreimageEnc } : {}), ...(nonce ? { nonce } : {}),
           preimageIndex: plan.preimageIndex, amount: amount.toString(), state: "Open", createdAt: new Date(t).toISOString(),
           expiresAt: new Date(t + (kind === "hold" ? holdSeconds : NORMAL_INVOICE_EXPIRY_S) * 1000).toISOString(),
           ...(kind === "hold" ? { holdDeadline: new Date(t + holdSeconds * 1000).toISOString() } : {}),
@@ -548,7 +643,7 @@ export class TitloService {
     a.invoices.push(rec);
     await this.store.save();
     return {
-      invoice: r.invoice_address, payment_hash: hash, amount: rec.amount, units: plan.units, kind: rec.kind, link_index: plan.preimageIndex,
+      invoice: r.invoice_address, payment_hash: hash, amount: rec.amount, units: plan.units, kind: rec.kind, link_index: plan.preimageIndex, ...(nonce ? { nonce } : {}),
       expires_at: rec.expiresAt, hold_deadline: rec.holdDeadline, network: "testnet",
       ...(cooling ? { cooling_off: true, cooling_off_ends_at: new Date(this.coolingEnd(a)).toISOString() } : {}),
     };
@@ -769,6 +864,8 @@ export class TitloService {
         remaining: st.remaining, protected: st.protected, completed: a.chain.last >= a.n, arrears_units: this.arrearsOf(a).arrears_units,
         x0: a.x0, agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
         title_spore: a.onchain.title?.sporeId ?? null, title_release_tx: a.onchain.title?.releaseTx ?? null,
+        refunded: st.refunded, recovery_pending: st.recovery_pending, units_credited: st.units_credited, returned_at: a.returnedAt ?? null, demo: !!a.demo,
+        holds_pending: st.holds_pending, refused_attempts: a.tenders.length, grace_days_used: (a.grace ?? []).reduce((s, g) => s + g.days, 0),
         latest_receipt: a.receipts.length ? (() => { const r = a.receipts.reduce((m, x) => (x.j > m.j ? x : m)); return { j: r.j, link: r.link }; })() : null,
       };
     });
@@ -788,7 +885,7 @@ export class TitloService {
     const w = await this.chainWrite("tender", { agreement_id: a.id, tender_id: t.id, amount: t.amount, method, at, record_hash: recordHash });
     t.txHash = w.txHash;
     await this.store.save();
-    this.emit("tender.recorded", a, { tender_id: t.id, amount: t.amount, method, tx: w.txHash });
+    this.emit("attempt.recorded", a, { attempt_id: t.id, amount: t.amount, method, tx: w.txHash });
     return { ...t, canonical: body, explorer: w.explorer };
   }
 
@@ -957,7 +1054,11 @@ export class TitloService {
     inv.closeReason = reason;
   }
 
-  private async refreshInvoice(a: AgreementRec, inv: InvoiceRec) {
+  /** One refresh at a time per invoice: the tracker and a request must not both process the same settlement. */
+  private refreshInvoice(a: AgreementRec, inv: InvoiceRec) {
+    return this.locks.run(`inv:${inv.paymentHash}`, () => this.refreshInvoiceNow(a, inv));
+  }
+  private async refreshInvoiceNow(a: AgreementRec, inv: InvoiceRec) {
     const { status } = await this.fiber.getInvoice(inv.paymentHash);
     if (status === inv.state) return;
     if (status === "Paid") {
@@ -966,7 +1067,7 @@ export class TitloService {
         ? applyCredit(a.chain, inv.units, inv.preimageIndex)
         : applyPaid(a.chain, { units: inv.units, preimageIndex: inv.preimageIndex, hashIndex: inv.hashIndex });
       const link = await linkAt(this.seed(a), a.id, a.n, inv.preimageIndex, this.ver(a));
-      const paymentPreimage = inv.holdPreimageEnc ? (this.store.decryptSeed(inv.holdPreimageEnc) as Hex32) : link;
+      const paymentPreimage = inv.holdPreimageEnc ? (this.store.decryptSeed(inv.holdPreimageEnc) as Hex32) : inv.nonce ? await maskLink(link, a.id, inv.nonce) : link;
       a.receipts.push({ j: inv.preimageIndex, link, paymentHash: inv.paymentHash, paymentPreimage, units: inv.units, amount: inv.amount, paidAt: now() });
       this.close(inv, "Paid", "paid");
       await this.store.save();
@@ -975,6 +1076,7 @@ export class TitloService {
       if (inv.kind === "hold") this.emit("hold.settled", a, { day: inv.preimageIndex, payment_hash: inv.paymentHash, amount: inv.amount });
     } else if (status === "Received") {
       inv.state = "Received";
+      inv.receivedAt ??= now();
       if (inv.cooling && !inv.dayPass) inv.dayPass = await this.coolingPass(a, inv);
     } else {
       this.close(inv, status, status.toLowerCase());
@@ -1001,6 +1103,7 @@ export class TitloService {
         const held = this.coolingHolds(a);
         if (!a.returnedAt && held.length && Date.now() >= this.coolingEnd(a)) await this.settleHold(a.id, held[held.length - 1]!.preimageIndex);
       } catch (e) { console.error(`cooling settle ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
+      try { await this.refreshRefunds(a); await this.syncLog(a); await this.syncCodes(a); } catch (e) { console.error(`receipt log ${a.id.slice(0, 10)}: ${(e as Error).message}`); }
       for (const inv of a.invoices.filter((x) => x.state === "Open" || x.state === "Received")) {
         try {
           await this.refreshInvoice(a, inv);

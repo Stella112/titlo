@@ -7,7 +7,7 @@ type Access = "public" | "buyer" | "lender";
 type Route = { m: "get" | "post" | "delete"; p: string; a: Access; s: string; body?: keyof typeof schemas; d?: string; ok?: number };
 const routes: Route[] = [
   { m: "post", p: "/agreements", a: "lender", s: "Create an agreement (hash chain seeded server-side; returns buyer_token once)", body: "createAgreement", ok: 201 },
-  { m: "post", p: "/demo/agreements", a: "public", s: "Try the demo: create one small tNGN (testnet) agreement and return its id and buyer_token. Capped per UTC day, per network address, and by a floor on the lender's testnet wallet (limit_exceeded).", ok: 201 },
+  { m: "post", p: "/demo/agreements", a: "public", s: "Try the demo: create one small tNGN (testnet) agreement and return its id and buyer_token. Capped per UTC day, per network address, and by a floor on the lender's testnet wallet (limit_exceeded).", body: "demo", ok: 201 },
   { m: "get", p: "/agreements/{id}/credential", a: "buyer", s: "Latest lender-signed device-access credential, issued from the reconciled ledger." },
   { m: "get", p: "/agreements/{id}", a: "public", s: "Agreement terms, x0, status" },
   { m: "get", p: "/agreements/{id}/status", a: "public", s: "Units paid, totals, Protected status, holds" },
@@ -26,7 +26,11 @@ const routes: Route[] = [
   { m: "post", p: "/agreements/{id}/holds/{day}/settle", a: "lender", s: "Settle a hold invoice (reveal the link)" },
   { m: "post", p: "/agreements/{id}/holds/{day}/cancel", a: "lender", s: "Cancel a hold invoice (buyer refunded automatically)" },
   { m: "post", p: "/agreements/{id}/returns", a: "buyer", s: "Return the product: cancel holds, optional keysend refund; CKB record", body: "ret", ok: 201 },
-  { m: "post", p: "/agreements/{id}/tender", a: "buyer", s: "Record a refused payment as tender; CKB record", body: "tender", ok: 201 },
+  { m: "post", p: "/contracts/check", a: "public", s: "AI contract check (advisory, not legal advice). The AI quotes clauses and figures; the server checks every quote against the text and does all sums. Nothing is stored. Rate limited.", body: "contractCheck" },
+  { m: "post", p: "/agreements/{id}/attempts", a: "buyer", s: "Record a refused payment attempt as evidence (the buyer's own statement, not payment); CKB record", body: "tender", ok: 201 },
+  { m: "get", p: "/agreements/{id}/solar", a: "buyer", s: "Simulated solar device: OpenPAYGO codes issued for payments, and device state" },
+  { m: "post", p: "/agreements/{id}/solar/code", a: "buyer", s: "Enter a 9-digit OpenPAYGO code on the simulated device", body: "solarCode" },
+  { m: "post", p: "/agreements/{id}/tender", a: "buyer", s: "Older name for /attempts", body: "tender", ok: 201 },
   { m: "post", p: "/agreements/{id}/grace", a: "buyer", s: "Lender-signed day pass (1–3 days, max 3 per agreement)", body: "grace", ok: 201 },
   { m: "post", p: "/agreements/{id}/share", a: "buyer", s: "Public /verify links for every receipt" },
   { m: "post", p: "/agreements/{id}/anchor", a: "lender", s: "Write an anchor cell H(x_j‖salt) for the latest link", ok: 201 },

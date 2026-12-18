@@ -10,6 +10,8 @@ export interface BikeState {
   xLast: string; jLast: number; paidUntil: number /* ms epoch */; graceHours: number; updatedAt: number;
   /** Last accepted access credential seq; permanent = ownership complete. */
   credSeq?: number; permanent?: boolean;
+  /** Simulated motion sensor. The controller never locks a moving bike (C15): the lock waits until it stops. */
+  moving?: boolean;
 }
 const KEY = (id: string) => `titlo:bike:${id.toLowerCase()}`;
 const DAY = 86_400_000;
@@ -65,13 +67,22 @@ export async function applyDayPass(id: string, pass: import("@titlo/ckb").Signed
   return { ok: true };
 }
 
-export type BikeMode = "unlocked-forever" | "unlocked" | "day-pass" | "grace" | "locked";
+export type BikeMode = "unlocked-forever" | "unlocked" | "day-pass" | "grace" | "lock-when-stopped" | "locked";
 export function bikeMode(s: BikeState, now = Date.now()): BikeMode {
   if (s.permanent) return "unlocked-forever";
   if (now < s.paidUntil) return "unlocked";
   if (s.passUntil && now < s.passUntil) return "day-pass";
   if (s.paidUntil > 0 && now < s.paidUntil + s.graceHours * 3_600_000) return "grace";
-  return "locked";
+  return s.moving ? "lock-when-stopped" : "locked";
+}
+/** A locked bike cannot start moving; a moving bike can always stop. */
+export function setMoving(id: string, moving: boolean) {
+  const s = loadBike(id);
+  if (!s || (moving && bikeMode(s) === "locked")) return s;
+  const next = { ...s, moving, updatedAt: Date.now() };
+  localStorage.setItem(KEY(id), JSON.stringify(next));
+  bc()?.postMessage({ type: "bike", id: id.toLowerCase() });
+  return next;
 }
 
 let chan: BroadcastChannel | null = null;

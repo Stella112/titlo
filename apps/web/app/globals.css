@@ -21,3 +21,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 input { width: 100%; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); margin: 6px 0; }
 .bike { text-align: center; font-size: 3rem; } .big { font-size: 1.3rem; font-weight: 700; }
 a { color: var(--brand); }
+textarea, select { width: 100%; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); margin: 6px 0; background: #fff; color: var(--ink); }
+label { display: block; font-weight: 600; margin-top: 8px; } label.btn { font-weight: 600; } label input, label select { font-weight: 400; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line); }
+button.chip { width: auto; margin: 0; padding: 8px 12px; font-size: .85rem; background: var(--card); color: var(--ink); border: 1px solid var(--line); } button.chip.on { background: var(--brand); color: var(--brand-ink); }

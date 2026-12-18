@@ -3,11 +3,11 @@ import { FiberRpcError } from "@titlo/fiber";
 
 export type ApiErrorCode =
   | "invalid_input" | "not_found" | "not_authorised" | "invoice_exists" | "hold_expired"
-  | "hold_pending" | "limit_exceeded" | "chain_exhausted" | "hash_mismatch" | "fiber_error";
+  | "hold_pending" | "limit_exceeded" | "chain_exhausted" | "hash_mismatch" | "fiber_error" | "ai_unavailable";
 
 const HTTP: Record<ApiErrorCode, number> = {
   invalid_input: 400, not_found: 404, not_authorised: 401, invoice_exists: 409, hold_expired: 409,
-  hold_pending: 409, limit_exceeded: 422, chain_exhausted: 409, hash_mismatch: 500, fiber_error: 502,
+  hold_pending: 409, limit_exceeded: 422, chain_exhausted: 409, hash_mismatch: 500, fiber_error: 502, ai_unavailable: 503,
 };
 
 export class ApiError extends Error {

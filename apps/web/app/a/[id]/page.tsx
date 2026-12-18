@@ -45,7 +45,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
   const extra = BigInt(a.hpPrice) - BigInt(a.cashPrice);
   return (
     <main>
-      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">{a.currency === "tNGN" ? "Amounts in tNGN (testnet)" : "Amounts in testnet CKB"}</span></div>
+      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">{a.currency === "tNGN" ? "Amounts in tNGN (testnet), not redeemable" : "Amounts in testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
       <p className="muted">Hire-purchase agreement · {a.assetType}</p>
 
@@ -86,7 +86,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
         <p className="muted">Open the link your lender shared to accept this agreement.</p>
       )}
       {err && <p className="badge bad">{err}</p>}
-      <p className="muted"><a href={`/sim/bike/${id}`}>Bike controller simulator</a> <span className="badge sim">Simulated</span></p>
+      <p className="muted"><a href={`/sim/${a.assetType === "solar" ? "solar" : "bike"}/${id}`}>{a.assetType === "solar" ? "Solar device" : "Bike controller"} simulator</a> <span className="badge sim">Simulated</span></p>
     </main>
   );
 }

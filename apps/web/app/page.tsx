@@ -10,7 +10,9 @@ export default function Home() {
       <div className="card">
         <p className="muted">Buyers open their agreement from the link the lender shares (for example on WhatsApp): <span className="mono">/a/&lt;agreement-id&gt;</span>.</p>
         <p className="muted">CKB testnet + Fiber testnet only. No real money.</p>
+        <a className="btn" href="/check">Check a contract with AI</a>
         <a className="btn secondary" href="/verify">Verify a receipt</a>
+        <a className="btn secondary" href="/lender">Lender dashboard</a>
       </div>
     </main>
   );

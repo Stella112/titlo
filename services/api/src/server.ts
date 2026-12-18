@@ -3,6 +3,7 @@ import { z } from "zod";
 import { verifyLink } from "@titlo/core";
 import { verifyStatement } from "@titlo/ckb";
 import { clientAddress } from "./demo.js";
+import { MAX_CONTRACT_CHARS, type ContractAuditor } from "./ai.js";
 import { ApiError, toEnvelope } from "./errors.js";
 import type { TitloService } from "./service.js";
 import type { Audit, LenderKey } from "./audit.js";
@@ -41,12 +42,15 @@ export const schemas = {
   rebate: z.object({ amount, reason: z.string().min(1).max(60) }),
   webhook: z.object({ url: z.string().url().max(500), events: z.array(z.enum(EVENT_TYPES)).max(20).optional() }),
   holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
+  demo: z.object({ asset: z.enum(["bike", "solar"]).default("bike") }),
+  solarCode: z.object({ code: z.string().trim().min(1).max(20) }),
+  contractCheck: z.object({ text: z.string().min(80, "paste the whole contract").max(MAX_CONTRACT_CHARS) }),
   idParam: z.object({ id: hex32 }),
 };
 
 type Role = "public" | "buyer" | "lender";
 
-export function buildServer(svc: TitloService, tokens: { buyer: string }, audit: Audit, webhooks: Webhooks) {
+export function buildServer(svc: TitloService, tokens: { buyer: string }, audit: Audit, webhooks: Webhooks, auditor?: ContractAuditor) {
   const app = Fastify({ logger: { level: "info", redact: ["req.headers.authorization"] } });
 
   const auth = (role: Role) => async (req: FastifyRequest) => {
@@ -91,9 +95,17 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.
     return { ...svc.privateView(a), buyer_token: a.buyerToken };
   });
+  // Public, advisory: reads a contract the visitor pastes. Nothing is stored; it cannot touch agreements or money.
+  app.post(`${P}/contracts/check`, { preHandler: auth("public") }, async (req, reply) => {
+    const b = parse(schemas.contractCheck, req.body);
+    if (!auditor) throw new ApiError("not_found", "the contract checker is switched off");
+    reply.header("cache-control", "no-store");
+    return auditor.audit(b.text, clientAddress(req.headers["x-forwarded-for"], req.ip));
+  });
   // Public: one fresh testnet demo agreement per click, capped per day, per address and by the wallet floor (demo.ts).
   app.post(`${P}/demo/agreements`, { preHandler: auth("public") }, async (req, reply) => {
-    const d = await svc.createDemo(clientAddress(req.headers["x-forwarded-for"], req.ip));
+    const { asset } = parse(schemas.demo, req.body);
+    const d = await svc.createDemo(clientAddress(req.headers["x-forwarded-for"], req.ip), asset);
     reply.status(201).header("cache-control", "no-store");
     return d;
   });
@@ -149,7 +161,10 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
   });
   app.get(`${P}/agreements/:id/status`, { preHandler: auth("public") }, async (req) => svc.status(parse(schemas.idParam, req.params).id));
   app.get(`${P}/agreements/:id/credential`, { preHandler: auth("buyer") }, async (req) => svc.credential(parse(schemas.idParam, req.params).id));
-  app.get(`${P}/agreements/:id/receipts`, { preHandler: auth("buyer") }, async (req) => ({ receipts: svc.receipts(parse(schemas.idParam, req.params).id) }));
+  app.get(`${P}/agreements/:id/receipts`, { preHandler: auth("buyer") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    return { receipts: svc.receipts(id), ...(await svc.receiptLog(id)) };
+  });
 
   app.post(`${P}/agreements/:id/invoices`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
@@ -204,11 +219,21 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     reply.status(201);
     return svc.locks.run(id, () => svc.requestReturn(id, b.reason, b.refund_units));
   });
-  app.post(`${P}/agreements/:id/tender`, { preHandler: auth("buyer") }, async (req, reply) => {
+  // A refused payment attempt: the buyer's own statement, kept as evidence. It does not count as payment.
+  const attempt = async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = parse(schemas.idParam, req.params);
     const b = parse(schemas.tender, req.body);
     reply.status(201);
     return svc.locks.run(id, () => svc.recordTender(id, b.amount, b.method, b.note));
+  };
+  app.post(`${P}/agreements/:id/attempts`, { preHandler: auth("buyer") }, attempt);
+  app.post(`${P}/agreements/:id/tender`, { preHandler: auth("buyer") }, attempt); // older name, same behaviour
+  // Simulated solar device (OpenPAYGO codes).
+  app.get(`${P}/agreements/:id/solar`, { preHandler: auth("buyer") }, async (req) => svc.solarCodes(parse(schemas.idParam, req.params).id));
+  app.post(`${P}/agreements/:id/solar/code`, { preHandler: auth("buyer") }, async (req) => {
+    const { id } = parse(schemas.idParam, req.params);
+    const { code } = parse(schemas.solarCode, req.body);
+    return svc.locks.run(id, () => svc.solarEnter(id, code));
   });
   app.get(`${P}/agreements/:id/onchain`, { preHandler: auth("public") }, async (req) => svc.onchain(parse(schemas.idParam, req.params).id));
   app.post(`${P}/agreements/:id/anchor`, { preHandler: auth("lender") }, async (req, reply) => {
