@@ -835,3 +835,57 @@ Maris pasted the full product description. It is saved as `docs/product.md` and 
   - REST without a token → 401, lender key → 200, wrong token → 401.
   - MCP `titlo_get_statement`: no token → refused `not_authorised`; agent lender key → signed statement.
   - **Behaviour change from Phase 7:** the statement was public then.
+
+## Demo gaps 1–3 (Maris: "Start demo gaps"), 2026-12-18 00:00–00:40 UTC
+
+### Gap 2: cooling-off window (docs/product.md "Payment modes and refunds")
+- **Setting:** agreements take `cooling_off_days` (0–7, default 7, decimals allowed for demos). The window runs from acceptance, or from creation if the agreement isn't accepted yet.
+- **Holds:**
+  - Inside the window, every `POST /invoices` returns a cooling-off **hold**, with expiry and deadline at window end + 12 h and `final_expiry_delta` = time to deadline + 12 h. The cap is 14 d − 1 d, so the route stays under Fiber's 14-day `tlc_expiry_limit` default (`MAX_PAYMENT_TLC_EXPIRY_LIMIT`, fiber/config.rs L58; README L803).
+  - Cooling-off holds **stack**: the next one is planned from `last + held units`. They are always settled together in chain order, or all cancelled together. Settling a later link settles the earlier ones first, and cancelling one cancels every later one. Otherwise a later preimage would reveal a refunded link.
+- **Day passes:** each received cooling-off hold gets a lender-signed day pass (at most 7 days each; the `verifyDayPass` limit was raised from 3 to 7) via `GET /agreements/{id}/passes`, so the asset runs while the money is held.
+- **Window end:** the tracker settles the held days automatically.
+- **Return in the window:** `POST /returns` cancels all holds, so all the money comes back.
+- **Return after the window:** the default refund is units paid − days used (fair use), unless `refund_units` is given.
+- **A return ends the agreement:** no new invoices, and no title mint or release.
+- **Existing tests:** e2e-live, e2e-title and e2e-tngn now pass `cooling_off_days: 0`, so their semantics are unchanged.
+
+### Gap 3: deposit release on return (titlo-lock path b, lender + buyer)
+- **Building the tx:** `GET /agreements/{id}/return/release`.
+  - The lender first funds 100 CKB to the buyer's lock (a JoyID account usually holds no cells) and reserves a 250 CKB lender cell, marked with data "titlo-return" so ordinary capacity collection never spends it.
+  - It then builds `buildCoRelease`: inputs are the Spore, the deposit, the lender cell and the buyer cell. The deposit goes to the buyer and the title Spore goes back to the lender (cobuild transfer action); the buyer cell returns to the buyer. The witness is 0x01, and the lender's witness is prepared.
+  - A fingerprint of inputs, outputs and data is stored.
+- **Submitting:** `POST /agreements/{id}/return/release {tx}` checks the fingerprint, has the lender sign last (`signOnlyTransaction`) and broadcasts.
+- **Signing order:** the lender's placeholder is prepared first, then the buyer signs (JoyID adds its own cell deps), then the lender signs. So no signature is invalidated.
+
+### Gap 1: tNGN from the phone
+- **Browser node:** it whitelists tNGN (`ckb.udt_whitelist` entry appended to the fiber-js default config; the default config was checked in the browser pane and already holds a `udt_whitelist` list).
+- **Funding:** for tNGN agreements, `node-funding` also mints max(1.1 × HP price, 1,500 tNGN) to the node in the same tx (the lender is the issuer). The pay page opens a tNGN channel (`funding_udt_type_script`) and pays over it.
+- **Bug fixed (latent since Phase 9):** `/hub` took its hop hint from the *first* ready hub→lender channel, which could be the tNGN channel, so CKB payments from the phone could have got a wrong hint. It now returns `hop_hints` (CKB channel `0x68374965…`) and `hop_hints_tngn` (tNGN channel `0x066584b1…`), checked live.
+- **Pay page**
+  - Cooling-off banner; held payments get a day pass, then the receipt when settled (polled from the browser node's `get_payment`), or they drop out when cancelled.
+  - "Return product" card, and "Release my deposit with JoyID" (`JoyId.CkbSigner.signTransaction`, then POST). It refuses if the connected JoyID account isn't the one that signed the agreement.
+  - Badges show "tNGN (testnet)" for tNGN agreements.
+
+### e2e `services/api/scripts/e2e-cooling.ts` on beam: PASS (2026-12-18 00:22–00:27:54 UTC)
+- **First run (00:14):** it failed at the return with "units must be a positive integer". The pre-check priced a refund of 0 units; it failed before any side effect.
+  - Fixed: the check only runs when refund_units > 0.
+  - The stuck test agreement `0xd340cf1d…` was cleaned up by a lender cancel of day 1, which cascaded to its day-4 hold (holds pending → []).
+- **A, solar, 7-day window, returned:** agreement `0xd01dc8b5…ac0f`.
+  - Accepted; title minted [`0x634bf3c6…2cbe`](https://testnet.explorer.nervos.org/transaction/0x634bf3c61d20d4c4c11a957eadd9a9cf7c24bf465ff22726fddd518f02662cbe).
+  - Paid 1 day then 3 days: both are holds and they stack (links 1 and 4); units_paid 0; two lender-signed day passes (1 + 3 days) verify.
+  - Return (faulty_product): both payments Failed and the buyer's channel balance is restored exactly (87196400000 → 87196400000). A further invoice is refused ("returned").
+  - The release tx was built with the buyer cell funded in [`0x0c5d97cc…d69b`](https://testnet.explorer.nervos.org/transaction/0x0c5d97cc58344d5b77898485d1a9cc676f9bc428d343adb24f0452d61256d69b). A buyer-modified tx (deposit −1 CKB) is refused ("changed").
+  - Buyer-signed (test secp key standing in for JoyID), lender-signed and sent: [`0xaf8bbdb0…22a9`](https://testnet.explorer.nervos.org/transaction/0xaf8bbdb065b741652842196e50cc847af4914cb099c62a4e57445d86d98822a9). The 160 CKB deposit is at the buyer's lock and the title Spore is at the lender's lock.
+- **B, ~3.6 min window, kept:** two held payments (1 + 2 days). At the window end the tracker settled both in order; the buyer's `get_payment` shows Success with the preimages, j=3 verifies, and the next invoice is `normal`.
+- **Regression:** Phase 3 `e2e-live.ts` PASS 00:28–00:29:16 UTC (keysend return refund, limit_exceeded, tender).
+
+### Not verified here (Maris's phone run)
+- The browser tNGN channel and payment.
+- The held-payment UI.
+- JoyID signing of the co-release tx. In particular, whether JoyID's popup accepts a tx carrying the Spore cobuild witness. **UNVERIFIED.**
+- I did not drive the buyer flow in the browser pane: it needs the buyer link token on the hosted (non-test-labelled) host, plus Maris's passkey.
+- Demo agreements for that run (links in `/opt/titlo/data/demo-links-tngn.txt`, mode 600):
+  - bike: tNGN, 3,500 tNGN/day, no cooling-off, `0xb5268fa0…`;
+  - solar: tNGN, 500 tNGN/day, 7-day cooling-off, `0x90c07f37…`.
+  - Two earlier attempts were created without saving their tokens (a script quoting error); they are unaccepted and unused.

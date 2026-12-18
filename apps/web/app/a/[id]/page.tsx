@@ -45,7 +45,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
   const extra = BigInt(a.hpPrice) - BigInt(a.cashPrice);
   return (
     <main>
-      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Amounts in testnet CKB</span></div>
+      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">{a.currency === "tNGN" ? "Amounts in tNGN (testnet)" : "Amounts in testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
       <p className="muted">Hire-purchase agreement · {a.assetType}</p>
 

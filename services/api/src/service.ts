@@ -59,13 +59,21 @@ export class TitloService {
    * (a fresh browser node may not have that channel in its gossip graph yet; README v0.10.1 `hop_hints`).
    */
   async hubInfo() {
-    let hopHints: { pubkey: string; channel_outpoint: string; fee_rate: string; tlc_expiry_delta: string }[] = [];
+    type Hint = { pubkey: string; channel_outpoint: string; fee_rate: string; tlc_expiry_delta: string };
+    let hopHints: Hint[] = [], hopHintsTngn: Hint[] = [];
     try {
+      // hub -> lender channels: one in CKB and (since Phase 9) one in tNGN; each currency needs its own hint.
       const r = await this.fiber.listChannels({ pubkey: this.hub.pubkey });
-      const ch = r.channels.find((c) => /ready/i.test(channelStateName(c.state)));
-      if (ch?.channel_outpoint) hopHints = [{ pubkey: this.hub.pubkey, channel_outpoint: ch.channel_outpoint, fee_rate: this.hub.feePpm, tlc_expiry_delta: this.hub.tlcExpiryDelta }];
+      const ready = r.channels.filter((c) => /ready/i.test(channelStateName(c.state))) as (typeof r.channels[number] & { funding_udt_type_script?: { args?: string } | null })[];
+      const hint = (c?: { channel_outpoint?: string | null }) => c?.channel_outpoint ? [{ pubkey: this.hub.pubkey, channel_outpoint: c.channel_outpoint, fee_rate: this.hub.feePpm, tlc_expiry_delta: this.hub.tlcExpiryDelta }] : [];
+      hopHints = hint(ready.find((c) => !c.funding_udt_type_script));
+      hopHintsTngn = this.tngn ? hint(ready.find((c) => c.funding_udt_type_script?.args?.toLowerCase() === this.tngn!.args.toLowerCase())) : [];
     } catch { hopHints = []; }
-    return { network: "testnet", hub_pubkey: this.hub.pubkey, hub_wss_multiaddr: this.hub.wssAddr ? `${this.hub.wssAddr}/p2p/${this.hub.peerId}` : null, lender_node_pubkey: this.lenderPubkey, node_funding_ckb: (NODE_FUNDING_SHANNONS / 100_000_000n).toString(), hop_hints: hopHints };
+    return {
+      network: "testnet", hub_pubkey: this.hub.pubkey, hub_wss_multiaddr: this.hub.wssAddr ? `${this.hub.wssAddr}/p2p/${this.hub.peerId}` : null,
+      lender_node_pubkey: this.lenderPubkey, node_funding_ckb: (NODE_FUNDING_SHANNONS / 100_000_000n).toString(), hop_hints: hopHints,
+      hop_hints_tngn: hopHintsTngn, tngn: this.tngn ? { label: "tNGN (testnet)", decimals: 2, script: this.tngn, auto_accept_units: "100000" } : null,
+    };
   }
   private ckbQueue: Promise<unknown> = Promise.resolve();
   constructor(private readonly store: Store, private readonly fiber: FiberClient, private readonly ckb: ccc.Signer & { publicKey: string }) {}
@@ -246,8 +254,16 @@ export class TitloService {
     let lock: ccc.Script;
     try { lock = (await ccc.Address.fromString(address, this.ckb.client)).script; }
     catch { throw new ApiError("invalid_input", "not a CKB testnet address"); }
+    // tNGN agreement: also mint tNGN (lender = issuer, owner mode) to the buyer's node so it can open a tNGN channel.
+    // At least 1,500 tNGN (the hub auto-accepts tNGN channels from 1,000 tNGN), and enough for the whole HP price.
+    const udt = this.udtOf(a);
+    const tngnUnits = udt ? (BigInt(a.hpPrice) * 11n / 10n > 150_000n ? BigInt(a.hpPrice) * 11n / 10n : 150_000n) : 0n;
     const run = async () => {
-      const tx = ccc.Transaction.from({ outputs: [{ lock, capacity: NODE_FUNDING_SHANNONS }], outputsData: ["0x"] });
+      const tx = ccc.Transaction.from({
+        outputs: [{ lock, capacity: NODE_FUNDING_SHANNONS }, ...(udt ? [{ lock, type: { codeHash: udt.code_hash, hashType: udt.hash_type, args: udt.args }, capacity: 150n * 100_000_000n }] : [])],
+        outputsData: ["0x", ...(udt ? [ccc.hexFrom(ccc.numLeToBytes(tngnUnits, 16))] : [])],
+      });
+      if (udt) await tx.addCellDepsOfKnownScripts(this.ckb.client, ccc.KnownScript.XUdt);
       await tx.completeInputsByCapacity(this.ckb);
       await tx.completeFeeBy(this.ckb);
       const h = await this.ckb.sendTransaction(tx);
@@ -257,7 +273,7 @@ export class TitloService {
     const p = this.ckbQueue.then(run, run);
     this.ckbQueue = p.catch(() => undefined);
     const txHash = await p;
-    a.nodeFunding = { address, amount: NODE_FUNDING_SHANNONS.toString(), txHash, at: now() };
+    a.nodeFunding = { address, amount: NODE_FUNDING_SHANNONS.toString(), txHash, at: now(), ...(udt ? { tngnUnits: tngnUnits.toString() } : {}) };
     await this.store.save();
     return { ...a.nodeFunding, explorer: EXPLORER + txHash, already: false };
   }

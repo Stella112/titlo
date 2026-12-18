@@ -22,7 +22,9 @@ function loadFiber(): Promise<FiberMod> {
   return mod;
 }
 
-export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Array }, hubWss: string, log: (s: string) => void): Promise<FiberNode> {
+export interface UdtScript { code_hash: string; hash_type: string; args: string }
+
+export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Array }, hubWss: string, log: (s: string) => void, tngn?: UdtScript | null): Promise<FiberNode> {
   if (!crossOriginIsolated) throw new Error("page is not cross-origin isolated (SharedArrayBuffer unavailable)");
   log("loading fiber-js 0.10.1 (WASM)…");
   const { Fiber } = await loadFiber();
@@ -33,6 +35,13 @@ export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Arra
   doc.setIn(["fiber", "listening_addr"], "/ip4/127.0.0.1/tcp/8228");
   doc.setIn(["fiber", "bootnode_addrs"], [hubWss]);
   doc.setIn(["fiber", "announce_listening_addr"], false);
+  // tNGN (testnet xUDT) must be whitelisted on every node of a token channel (Phase 9; fnn ckb.udt_whitelist).
+  if (tngn) {
+    const cellDep = { type_id: { code_hash: "0x00000000000000000000000000000000000000000000000000545950455f4944", hash_type: "type", args: "0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae" } };
+    const entry = { name: "tNGN", script: { code_hash: tngn.code_hash, hash_type: tngn.hash_type, args: tngn.args }, cell_deps: [cellDep], auto_accept_amount: "100000" };
+    if (doc.hasIn(["ckb", "udt_whitelist"])) doc.addIn(["ckb", "udt_whitelist"], entry);
+    else doc.setIn(["ckb", "udt_whitelist"], [entry]);
+  }
   log("starting browser node…");
   await fiber.start(doc.toString({ lineWidth: 0 }), keys.fiber, keys.ckb, undefined, "info", "/titlo-buyer");
   return fiber;

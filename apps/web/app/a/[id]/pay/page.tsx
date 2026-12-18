@@ -3,13 +3,15 @@ import { use, useEffect, useRef, useState } from "react";
 import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
-import { hex, isReady, startBrowserNode, type FiberNode } from "@/lib/fiber";
+import { hex, isReady, startBrowserNode, type FiberNode, type UdtScript } from "@/lib/fiber";
 import { applyDayPass, bikeMode, initBike, loadBike, submitLink, type BikeState } from "@/lib/bike";
 
 const CHANNEL_FUNDING = 500n * CKB; // from the 600 testnet CKB starter funds; rest covers fees
 const MAX_FEE = CKB / 10n;
 type Phase = "keys" | "starting" | "channel" | "ready";
 interface PaidReceipt { j: number; link: string; paymentHash: string; units: number; amount: string; at: string; bike: string }
+interface HeldPayment { j: number; paymentHash: string; units: number; amount: string; at: string }
+type HubInfo = { hub_pubkey: string; hub_wss_multiaddr: string; hop_hints: unknown[]; hop_hints_tngn?: unknown[]; tngn?: { script: UdtScript } | null };
 
 export default function PayPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -25,8 +27,11 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const [channel, setChannel] = useState<any>(null);
   const [paid, setPaid] = useState<PaidReceipt[]>([]);
   const [bike, setBike] = useState<BikeState | null>(null);
+  const [held, setHeld] = useState<HeldPayment[]>([]);
+  const [retMsg, setRetMsg] = useState("");
   const node = useRef<FiberNode | null>(null);
-  const hub = useRef<{ hub_pubkey: string; hub_wss_multiaddr: string; hop_hints: unknown[] } | null>(null);
+  const hub = useRef<HubInfo | null>(null);
+  const isTngn = () => a?.currency === "tNGN";
   const watchdog = useRef<ReturnType<typeof setInterval> | null>(null);
   const log = (s: string) => setLogs((l) => [...l.slice(-60), `${new Date().toISOString().slice(11, 19)} ${s}`]);
 
@@ -37,15 +42,42 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     api("GET", "/hub").then((h) => (hub.current = h)).catch((e) => setErr(e.message));
     const saved = localStorage.getItem(`titlo:receipts:${id.toLowerCase()}`);
     if (saved) setPaid(JSON.parse(saved));
+    const savedHeld = localStorage.getItem(`titlo:held:${id.toLowerCase()}`);
+    if (savedHeld) setHeld(JSON.parse(savedHeld));
     const t = setInterval(() => setBike(loadBike(id)), 5000);
     return () => clearInterval(t);
   }, [id]);
   useEffect(() => { localStorage.setItem(`titlo:receipts:${id.toLowerCase()}`, JSON.stringify(paid)); }, [paid, id]);
+  useEffect(() => { localStorage.setItem(`titlo:held:${id.toLowerCase()}`, JSON.stringify(held)); }, [held, id]);
+  // Held (cooling-off) payments: the receipt arrives when the lender settles at the window end; a return refunds them.
+  useEffect(() => {
+    if (phase !== "ready" || !held.length) return;
+    const t = setInterval(async () => {
+      const n = node.current; if (!n) return;
+      for (const h of [...held].sort((x, y) => x.j - y.j)) {
+        try {
+          const p = await n.invokeCommand("get_payment", [{ payment_hash: h.paymentHash }]);
+          if (p.status === "Success" && p.payment_preimage) {
+            const v = await submitLink(id, p.payment_preimage, h.j);
+            log(`held payment settled → receipt j=${h.j}; bike ${v.ok ? "verified it" : "rejected: " + v.reason}`);
+            setPaid((x) => [{ j: h.j, link: p.payment_preimage, paymentHash: h.paymentHash, units: h.units, amount: h.amount, at: new Date().toISOString(), bike: v.ok ? "unlocked" : v.reason }, ...x]);
+            setHeld((x) => x.filter((y) => y.paymentHash !== h.paymentHash));
+            setBike(loadBike(id));
+          } else if (p.status === "Failed") {
+            log(`held payment j=${h.j} returned to you (hold cancelled)`);
+            setHeld((x) => x.filter((y) => y.paymentHash !== h.paymentHash));
+          }
+        } catch { /* node busy; retry */ }
+      }
+      reload().catch(() => undefined);
+    }, 8000);
+    return () => clearInterval(t);
+  }, [phase, held, id]);
 
   async function boot(keys: NodeKeys) {
     setPhase("starting");
     const h = hub.current!;
-    const n = await startBrowserNode(keys, h.hub_wss_multiaddr, log);
+    const n = await startBrowserNode(keys, h.hub_wss_multiaddr, log, h.tngn?.script ?? null);
     node.current = n;
     const info = await n.invokeCommand("node_info", []);
     log(`node up: ${info.pubkey.slice(0, 16)}… (fiber ${info.version})`);
@@ -78,7 +110,10 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   async function refreshChannel() {
     const n = node.current!, h = hub.current!;
     const r = await n.invokeCommand("list_channels", [{ pubkey: h.hub_pubkey }]);
-    const ch = (r.channels ?? []).find(isReady) ?? (r.channels ?? [])[0] ?? null;
+    // A tNGN agreement pays over the tNGN channel, a CKB agreement over the CKB channel.
+    const tArgs = h.tngn?.script.args.toLowerCase();
+    const mine = (r.channels ?? []).filter((c: any) => (isTngn() ? c.funding_udt_type_script?.args?.toLowerCase() === tArgs : !c.funding_udt_type_script));
+    const ch = mine.find(isReady) ?? mine[0] ?? null;
     setChannel(ch);
     setPhase(ch && isReady(ch) ? "ready" : "channel");
     return ch;
@@ -107,12 +142,15 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     try {
       const n = node.current!, h = hub.current!;
       setBusy("Requesting testnet starter CKB…");
-      const f = await api<{ txHash: string; already: boolean }>("POST", `/agreements/${id}/node-funding`, { token: token!, body: { address: nodeAddr } });
-      log(`starter funds ${f.already ? "already sent" : "sent"}: ${f.txHash.slice(0, 18)}…`);
+      const f = await api<{ txHash: string; already: boolean; tngnUnits?: string }>("POST", `/agreements/${id}/node-funding`, { token: token!, body: { address: nodeAddr } });
+      log(`starter funds ${f.already ? "already sent" : "sent"}: ${f.txHash.slice(0, 18)}…${f.tngnUnits ? ` incl. ${money(f.tngnUnits, "tNGN")}` : ""}`);
+      const udt = isTngn() ? h.tngn?.script : undefined;
+      if (isTngn() && (!udt || !f.tngnUnits)) throw new Error("tNGN funding not available on this server");
+      const openArgs = udt ? { pubkey: h.hub_pubkey, funding_amount: hex(BigInt(f.tngnUnits!)), funding_udt_type_script: udt } : { pubkey: h.hub_pubkey, funding_amount: hex(CHANNEL_FUNDING) };
       setBusy("Opening channel to hub (funding tx confirms on CKB, ~1–2 min)…");
       let o: any = null;
       for (let i = 0; i < 10 && !o; i++) {
-        try { o = await n.invokeCommand("open_channel", [{ pubkey: h.hub_pubkey, funding_amount: hex(CHANNEL_FUNDING) }]); }
+        try { o = await n.invokeCommand("open_channel", [openArgs]); }
         catch (e) {
           const m = (e as Error).message;
           if (!/Init message|not connected|feature not found/i.test(m) || i === 9) throw e;
@@ -141,15 +179,37 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       setBusy(`Requesting invoice for ${units} day(s)…`);
       // A cancelled/expired invoice burns its hash forever; if this day count hits a burnt hash, step up
       // to the next payable count (the extra link is priced in, CLAUDE.md §6.1) and show the real amount.
-      let inv: { invoice: string; payment_hash: string; amount: string; link_index: number; units: number } | null = null;
+      let inv: { invoice: string; payment_hash: string; amount: string; link_index: number; units: number; kind?: string; cooling_off_ends_at?: string } | null = null;
       for (let u = units; u < units + 5 && !inv; u++) {
         try { inv = await api("POST", `/agreements/${id}/invoices`, { token: token!, body: { units: u } }); }
         catch (e) { if ((e as { code?: string }).code !== "invoice_exists") throw e; log(`${u} day(s) not payable (burnt hash) → trying ${u + 1}`); }
       }
       if (!inv) throw new Error("no payable invoice found");
       setBusy(`Paying ${inv.units} day(s), ${money(inv.amount, a?.currency)} over Fiber… keep this screen open`);
-      const h = await api<{ hop_hints: unknown[] }>("GET", "/hub");
-      const s = await n.invokeCommand("send_payment", [{ invoice: inv.invoice, max_fee_amount: hex(MAX_FEE), ...(h.hop_hints?.length ? { hop_hints: h.hop_hints } : {}) }]);
+      const h = await api<HubInfo>("GET", "/hub");
+      const hints = isTngn() ? h.hop_hints_tngn : h.hop_hints;
+      // routing-fee cap: 0.1 CKB, or 5 tNGN for token payments
+      const s = await n.invokeCommand("send_payment", [{ invoice: inv.invoice, max_fee_amount: hex(isTngn() ? 500n : MAX_FEE), ...(hints?.length ? { hop_hints: hints } : {}) }]);
+      if (inv.kind === "hold") {
+        // Cooling-off: the money is held, not taken. The lender's day pass runs the asset meanwhile.
+        setBusy("Payment held in cooling-off… waiting for the lender's node to receive it");
+        let got = false;
+        for (let i = 0; i < 60 && !got; i++) {
+          const st2 = (await reload()).status;
+          got = !!st2.holds_pending?.some((x) => x.day === inv!.link_index);
+          if (!got) await new Promise((r) => setTimeout(r, 1500));
+        }
+        if (!got) throw new Error("held payment not received by the lender yet; it will be refunded automatically if it never arrives");
+        const ps = await api<{ passes: { day: number; pass: import("@titlo/ckb").SignedDayPass }[] }>("GET", `/agreements/${id}/passes`, { token: token! });
+        const dp = ps.passes.find((x) => x.day === inv!.link_index);
+        const v = dp ? await applyDayPass(id, dp.pass) : { ok: false, reason: "no day pass" };
+        log(`held ${inv.units} day(s) (cooling-off until ${new Date(inv.cooling_off_ends_at ?? "").toLocaleString()}); day pass ${v.ok ? "verified by bike controller → unlocked" : "rejected: " + v.reason}`);
+        setHeld((x) => [...x, { j: inv!.link_index, paymentHash: s.payment_hash, units: inv!.units, amount: inv!.amount, at: new Date().toISOString() }]);
+        setBike(loadBike(id));
+        await refreshChannel();
+        setBusy("");
+        return;
+      }
       let p = s;
       for (let i = 0; i < 90 && p.status !== "Success" && p.status !== "Failed"; i++) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -187,6 +247,41 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     } catch (e) { setErr((e as Error).message); }
     setBusy("");
   }
+  async function returnProduct() {
+    if (!confirm("Return the product as faulty? This ends the agreement.")) return;
+    setErr(""); setBusy("Returning the product…");
+    try {
+      const r = await api<{ in_cooling_off: boolean; holdsCancelled: string[]; refundAmount: string; status: string }>("POST", `/agreements/${id}/returns`, { token: token!, body: { reason: "faulty_product" } });
+      const m = r.in_cooling_off
+        ? `Returned in the cooling-off window: ${r.holdsCancelled.length} held payment(s) cancelled, all that money comes back to your node.`
+        : `Returned after the window: refund ${money(r.refundAmount, a?.currency)} (days paid minus days used), status ${r.status}.`;
+      setRetMsg(m); log(m);
+      await reload();
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+
+  async function releaseDeposit() {
+    setErr(""); setBusy("Preparing the deposit release (≈1 min: funds a small CKB cell for your signature)…");
+    try {
+      const r = await api<{ tx: unknown; already?: boolean; tx_hash?: string }>("GET", `/agreements/${id}/return/release`, { token: token! });
+      if (r.already) { setRetMsg(`Deposit already released: ${r.tx_hash}`); setBusy(""); return; }
+      const { ccc } = await import("@ckb-ccc/core");
+      const { JoyId } = await import("@ckb-ccc/joy-id");
+      const signer = new JoyId.CkbSigner(new ccc.ClientPublicTestnet(), "Titlo (testnet)", `${location.origin}/icon.svg`);
+      await signer.connect();
+      const me = await signer.getRecommendedAddress();
+      if (a?.buyerAddress && me !== a.buyerAddress) throw new Error("this JoyID account is not the one that signed the agreement");
+      setBusy("Sign the deposit release in JoyID…");
+      const signed = await signer.signTransaction(ccc.Transaction.from(r.tx as any));
+      setBusy("Lender co-signs and sends it to CKB testnet (≈30 s)…");
+      const s = await api<{ tx_hash: string }>("POST", `/agreements/${id}/return/release`, { token: token!, body: { tx: JSON.parse(signed.stringify()) } });
+      setRetMsg(`Deposit released to your wallet; title returned to the lender. Tx ${s.tx_hash}`);
+      log(`deposit release tx ${s.tx_hash}`);
+      await reload();
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
   const shareUrl = (r: PaidReceipt) => a?.onchain.agreementTx ? `/verify?a=${a.onchain.agreementTx}&j=${r.j}&x=${r.link}` : null;
 
   if (!a) return <main><p className="muted">{err || "Loading…"}</p></main>;
@@ -195,7 +290,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const mode = bike ? bikeMode(bike) : "locked";
   return (
     <main>
-      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Fiber testnet (Fibt) · testnet CKB</span></div>
+      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Fiber testnet (Fibt) · {a.currency === "tNGN" ? "tNGN (testnet)" : "testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
       <div className="card">
         <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${(a.threshold.num / a.threshold.den) * 100}%` }} /></div>
@@ -226,7 +321,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       {phase === "channel" && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Open a payment channel</h2>
-          <p className="muted">Demo funding: the lender sends your node testnet CKB, and your node opens a {ckb(CHANNEL_FUNDING)} channel to the Titlo hub.</p>
+          <p className="muted">Demo funding: the lender sends your node testnet CKB{a.currency === "tNGN" ? " and tNGN (testnet)" : ""}, and your node opens a {a.currency === "tNGN" ? "tNGN (testnet)" : ckb(CHANNEL_FUNDING)} channel to the Titlo hub.</p>
           {channel && <p className="muted">Channel state: {channel.state?.state_name ?? String(channel.state)}</p>}
           <button disabled={!!busy || !nodeAddr} onClick={openChannel}>{busy || "Open channel"}</button>
         </div>
@@ -234,17 +329,32 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       {phase === "ready" && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Pay</h2>
-          <p className="muted">Channel balance {ckb(BigInt(channel.local_balance))} · next payment covers at least {st.min_units_next_invoice ?? 1} day(s)</p>
-          {a.currency === "tNGN" && <p className="muted"><span className="badge">Testnet</span> This agreement is priced in tNGN (testnet). Your browser node's channel holds testnet CKB, so tNGN instalments are not payable from this screen in this build; they are paid from the Titlo test buyer node.</p>}
+          <p className="muted">Channel balance {money(BigInt(channel.local_balance), a.currency)} · next payment covers at least {st.min_units_next_invoice ?? 1} day(s)</p>
+          {st.cooling_off?.active && <p className="muted"><span className="badge">Cooling-off</span> Until {new Date(st.cooling_off.ends_at).toLocaleString()} your payments are held, not taken: return a faulty product and all of it comes back. The lender settles them when the window ends.</p>}
           <div className="grid3">
-            <button disabled={!!busy || st.completed || a.currency === "tNGN"} onClick={() => pay(1)}>Today<br /><small>{money(BigInt(a.unitPrice), a.currency)}</small></button>
-            <button disabled={!!busy || st.completed || a.currency === "tNGN"} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
-            <button disabled={!!busy || st.completed || a.currency === "tNGN"} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
+            <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(1)}>Today<br /><small>{money(BigInt(a.unitPrice), a.currency)}</small></button>
+            <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
+            <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
           </div>
+          {held.length > 0 && <p className="muted">Held in cooling-off: {held.map((h) => `${h.units} day(s) (link ${h.j})`).join(", ")}. Receipts arrive when the lender settles.</p>}
           {busy && <p className="muted">{busy}</p>}
         </div>
       )}
       {err && <p className="badge bad">{err}</p>}
+
+      {token && !st.completed && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Faulty product?</h2>
+          {!st.returned_at
+            ? <><p className="muted">{st.cooling_off?.active ? "You are in the cooling-off window: returning cancels every held payment and all of it comes back." : "After the cooling-off window: the lender refunds the days you paid minus the days you used, by Fiber keysend."} Your deposit is then released to your wallet with your JoyID signature.</p>
+                <button className="secondary" disabled={!!busy} onClick={returnProduct}>Return product</button></>
+            : st.deposit_returned_tx
+              ? <p className="muted">Returned {new Date(st.returned_at).toLocaleString()}. Deposit released: <a className="mono" href={EXPLORER_TX + st.deposit_returned_tx} target="_blank" rel="noreferrer">{st.deposit_returned_tx.slice(0, 18)}…</a></p>
+              : <><p className="muted">Returned {new Date(st.returned_at).toLocaleString()}. Release your deposit: you and the lender both sign (titlo-lock co-sign path).</p>
+                  <button disabled={!!busy} onClick={releaseDeposit}>Release my deposit with JoyID</button></>}
+          {retMsg && <p className="muted">{retMsg}</p>}
+        </div>
+      )}
 
       <TitleCard id={id} />
 

@@ -63,5 +63,9 @@ export interface Status {
   units_paid: number; units_total: number; total_paid: string; hp_price: string; remaining: string; threshold: string;
   protected: boolean; min_units_next_invoice: number | null; completed: boolean; deposit: string; instalments_paid: string; refunded: string;
   onchain: { agreement_tx: string | null; protected_tx: string | null };
+  holds_pending?: { day: number; payment_hash: string; deadline?: string }[];
+  cooling_off?: { days: number; ends_at: string; active: boolean };
+  returned_at?: string | null;
+  deposit_returned_tx?: string | null;
 }
 export interface Receipt { j: number; link: string; paymentHash: string; units: number; amount: string; paidAt: string }
