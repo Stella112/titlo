@@ -44,7 +44,7 @@ export default function AssetPage({ params }: { params: Promise<{ id: string }> 
       <div className="card">
         {st.completed ? <p className="big"><span className="badge ok">Fully paid</span></p>
           : a.returnedAt ? <p className="big"><span className="badge">Returned to the lender</span></p>
-          : st.protected ? <><p className="big"><span className="badge ok">Protected</span></p><p><b>Court order required.</b> The buyer has paid at least {st.threshold} of the price. Under section 9 of the Hire-Purchase Act, the owner needs a court order to take this back, subject to the section&apos;s exceptions.</p></>
+          : st.protected ? <><p className="big"><span className="badge ok">Protected</span></p>{a.assetType === "bike" || a.assetType === "car" ? <p><b>Court order required.</b> The buyer has paid at least {st.threshold} of the price. Under section 9 of the Hire-Purchase Act, the owner must go to court to take this back. After three unpaid instalments the owner may store it safely until the court decides.</p> : <p>The buyer has paid at least {st.threshold} of the price. The Hire-Purchase Act probably does not cover these goods: outside motor vehicles it stops at a price of 2,000 naira.</p>}</>
           : <><p className="big"><span className="badge">Not yet Protected</span></p><p>Protected starts when {st.threshold} of the price is paid.</p></>}
         {check && <p className={`badge ${check.ok ? "ok" : "bad"}`} role="status">{check.text}</p>}
         {!check && a.onchain.agreementTx && <p className="muted">Checking against CKB in this browser…</p>}

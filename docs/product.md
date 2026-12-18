@@ -1,6 +1,6 @@
 # Titlo — Full Product Description
 
-*As of 18 Dec 2026 · Maris · v4: audit corrections, final technical position and security review*
+*As of 18 Dec 2026 · Maris · v5: matched to the build; law and market figures checked against sources. What is tested is in [status.md](status.md)*
 
 ---
 
@@ -20,7 +20,8 @@ Titlo's innovation is not asset financing, AI contract analysis, device activati
 | Titlo Capital | Consent-based repayment history, portfolio reporting, receivables analytics |
 
 - **Sectors (target):** mobility, solar and energy, consumer electronics, small business equipment, agriculture, healthcare, construction and education. **The hackathon demo shows one engine with two configurations: bike and solar.**
-- **Financing models:** hire purchase, lease-to-own, fixed instalments, PAYGo, revenue-linked and seasonal repayments.
+- **Financing models:** hire purchase, lease-to-own, fixed instalments, PAYGo. Built today: fixed daily instalments. Revenue-linked and seasonal repayments are roadmap.
+- **Three commercial models on one engine:** pay to own (instalments toward ownership), pay to use (metered access to productive equipment: kWh, operating hours, km, data) and pay for availability (conditional payments tied to agreed service availability). Pay to use (with a simulated meter) and pay for availability (a care plan of held steps) are built and tested on testnet.
 - **Safety rules:** never disable a moving vehicle; never disable healthcare equipment for arrears; physical controllers stay simulated until safety and legal validation.
 
 ---
@@ -56,31 +57,33 @@ Millions of Africans buy their livelihood in instalments, and the lender holds e
 
 | Harm | Evidence |
 | --- | --- |
-| Seizure near completion | Kenya's Parliament summoned Watu, Mogo and Tugende over repossessions near completion; the same happens in Uganda. Deposits are forfeited |
+| Seizure near completion | In 2024 a Kenyan parliamentary committee summoned five motorcycle financiers, including Watu and Mogo, over repossessions from riders who had almost finished paying. Watu rejects the allegations |
 | Overpaying | Okada riders repay up to 3x the bike's value |
 | Billing disputes | Moove's help centre has articles titled "Driver is charged the remittance even after returning the vehicle" and "Effective Days Calculation" |
 | Ownership withheld | Kenyan riders finish paying and never receive their logbooks |
-| Lender exit | Moove charged about ₦9,400/day for 48 months plus a ₦100k fee after completion. On leaving Nigeria (8 Oct 2026) it announced transferring about ₦35bn of vehicles to eligible drivers. Eligibility rested on Moove's own records, which shows why portable, verifiable repayment records matter |
+| Lender exit | Moove drivers were reported to pay about ₦9,400/day for an S-Presso over 48 months; one said he was asked for a further ₦100k after he finished. On leaving Nigeria (8 Oct 2026) it announced transferring about ₦35bn of vehicles to eligible drivers. Eligibility rested on Moove's own records, which shows why portable, verifiable repayment records matter |
 | Locked despite paying | M-KOPA devices lock even after recent payments |
-| State response | Lagos launched the ELRA/NATOMORAS leasing scheme (Apr 2026) to end exploitative hire purchase. It tracks bikes but has nothing that proves payments |
+| State response | In April 2026 ELRA, with NATOMORAS, launched a federal leasing scheme to end exploitative hire purchase. It tracks bikes but has nothing that proves payments |
 
 ### The law protects buyers who cannot prove anything
 
-Nigeria's Hire-Purchase Act (Cap H4):
+Nigeria's Hire-Purchase Act (Cap H4), compared with the published text on 18 December 2026, not by a lawyer:
 
-- **s.3:** the lender must disclose the cash price against the hire-purchase price.
-- **s.6:** the buyer can demand a statement of payments signed by the owner (the lender). If the lender refuses within 14 days it cannot enforce the agreement; after a month the refusal becomes an offence.
-- **s.9:** once half is paid or tendered (three-fifths for motor vehicles), repossession needs a court, subject to the section's applicability and exceptions. A seizure without one ends the agreement and lets the buyer recover everything paid (Adesanya v Balogun).
+- **s.1, who is covered:** motor vehicles at any price. Other goods are covered only up to a hire-purchase price of ₦2,000, so **a solar kit or phone is probably not covered**. For those goods Titlo shows progress and proof, and does not claim the Act's protection.
+- **s.2:** before the agreement, the owner must state the cash price in writing. The signed agreement must also show the hire-purchase price, the instalments and the deposit.
+- **s.3:** some terms are void, such as one that lets the owner enter premises to take the goods.
+- **s.6:** on a written request with 20 kobo for expenses, the buyer must get a copy of the agreement and a signed statement of payments within 14 days. While a lender fails without reasonable cause, it cannot enforce the agreement; after a month it is an offence.
+- **s.9:** once the relevant proportion is paid or tendered (three-fifths for motor vehicles), the owner must go to court to take the goods back. If the owner does not, the agreement ends and the buyer can recover everything paid. Exceptions: after three unpaid instalments the owner may store a vehicle until the court decides (s.9(5)), and the section does not apply if the buyer ended the agreement (s.9(3)).
 
 ### Lenders lose too
 
 - Collections are expensive and disputes are constant.
-- Only 51% of PAYGo customers fully repay within 1.5x the planned term.
-- Debt is hard to raise without verifiable data. Goldfinch's $5M loan to Tugende defaulted after an unauthorised $1.9M diversion.
+- Research by MAF Lab, quoted by Acumen (2026), found that only 51% of PAYGo customers fully repay within 1.5x the planned term.
+- Debt is hard to raise without verifiable data. Goldfinch's $5M loan to Tugende Kenya defaulted; the lender's side found that $1.9M had been moved to its Ugandan parent without authorisation.
 
 ### Credit history is held captive
 
-M-KOPA treats every repayment as a data point in its own credit profile. When microfinance banks asked PAYGo firms for data on customers who finished paying, the firms refused. A rider who paid perfectly for four years leaves with no record.
+M-KOPA treats every repayment as a data point in its own credit profile. CGAP (2019) asked independent PAYGo firms whether they would offer microfinance loans to customers who had finished paying; they refused, partly to keep their best customers. A rider who paid perfectly for four years leaves with no record.
 
 Offline activation already exists (OpenPAYGo), but buyers still lack portable, independently checkable repayment evidence. Titlo combines payment-linked credentials, portable repayment evidence, conditional downtime protection and verifiable agreements.
 
@@ -96,7 +99,7 @@ Lenders, investors and schemes pay for Titlo; buyers use it free.
 | Ride-hailing drivers | Primary user | The same, plus downtime refunds |
 | Solar and PAYGo households (Sun King ~10M customers; M-KOPA 4.8M in Kenya) | Primary user | Proof, fair locking, refunds, faulty-product returns, ownership |
 | Buyers of phones, appliances and tools (sewing machines, generators, pumps) | Primary user | The same engine |
-| Asset lenders (MAX: $56M deployed, 60k drivers, 21k owners, profitable; Gozem 7k+ vehicles; LagRide 3,500 cars; small okada lenders) | Paying customer | Cheap instant collection, no disputes, automatic lock and unlock, a portfolio investors trust |
+| Asset lenders (MAX: says it has deployed over $56M, with over 20,000 drivers now owners, and is profitable in Nigeria; Gozem 7k+ vehicles; LagRide 3,500 cars; small okada lenders) | Paying customer | Cheap instant collection, no disputes, automatic lock and unlock, a portfolio investors trust |
 | Debt investors and securitisers (Sun King's $156M deal) | Paying customer | Verifiable repayment data |
 | Other lenders | Paying customer | A buyer's proven history, shared by the buyer |
 | ELRA, NATOMORAS, unions | Partner | A payment-proof layer and a scheme dashboard |
@@ -119,8 +122,8 @@ Titlo makes eight promises, each delivered by Fiber payments and CKB cells rathe
 
 1. **Every payment is proof:** a cryptographic receipt on the buyer's phone.
 2. **Instant unlock,** even offline.
-3. **Automatic refunds before settlement** for lender-caused downtime and faulty products: held money returns if the lender cancels or does nothing. After settlement, refunds are voluntary lender payments, tracked until received.
-4. **Legal protection anyone can check:** "Protected" once the legal threshold is passed.
+3. **Held payments you can get back** for lender-caused downtime and faulty products: before settlement, held money returns when the lender cancels or the hold runs out, and the app waits for confirmed recovery. After settlement, refunds are voluntary lender payments, tracked until received.
+4. **Protection anyone can check:** "Protected" once three-fifths of a motor vehicle is paid. Other goods show the mark at half as a progress sign, without the Act's protection.
 5. **A digital title that releases itself:** the title record and deposit release on-chain to the buyer's fixed address.
 6. **Refused payments leave evidence:** a refused attempt is signed and recorded as payment-attempt evidence.
 7. **Portable history, with consent:** the buyer chooses what to share, from a summary to full receipts.
@@ -142,7 +145,7 @@ Titlo makes eight promises, each delivered by Fiber payments and CKB cells rathe
 
 ### When things go wrong
 
-- **Lender-caused downtime:** the bike is in the lender's workshop, so that day's hold payment is cancelled and the money returns automatically.
+- **Lender-caused downtime:** the bike is in the lender's workshop, so the lender cancels that day's held payment and the app confirms when the money is back.
 - **Faulty product:** during the cooling-off window (default 7 days) payments sit in hold invoices. The buyer taps "Return product"; the holds cancel, the held money returns, the device locks and the deposit releases. After the window, the lender may send a keysend refund of units paid minus fair use; the app shows "Recovery pending" until it arrives.
 - **Lender refuses payment:** the attempt is signed and anchored as payment-attempt evidence, and the controller's grace period keeps the asset running.
 - **Dispute:** one tap produces an s.6 request plus a draft statement for the lender's signature, the s.9 status and s.9(2) refund estimate, a draft Evidence Act s.84(4) certificate for human certification, and letters in four languages.
@@ -209,9 +212,9 @@ The Fiber payment preimage is the receipt: the lender cannot be paid without han
 
 ### Hash-chain receipts (domain-separated)
 
-- The lender's backend generates a secret seed. The chain uses a Titlo-specific hash: titloHash(id, s) = SHA-256("TITLO_V1" ‖ agreement_id ‖ s). x_N = titloHash(id, seed), then each earlier link is x_(i-1) = titloHash(id, x_i), down to x_0.
+- The lender's backend generates a secret seed. The chain uses a Titlo-specific hash: titloHash(x) = SHA-256("TITLO/chain/v2" ‖ x). The last link ties in the agreement: x_N = SHA-256("TITLO/seed/v2" ‖ seed ‖ agreement_id). Each earlier link is x_(i-1) = titloHash(x_i), down to x_0.
 - x_0 is committed on-chain in the agreement cell.
-- A payment for k units is a Fiber invoice with preimage x_(last+k), amount k × unit price and `hash_algorithm: sha256`. Fiber's payment hash is plain SHA-256(x_(last+k)), which is not a chain link, so an unpaid invoice reveals nothing that advances progress. (An earlier design used plain SHA-256 for both and leaked k−1 unpaid units per invoice; the domain separation fixes it.)
+- A payment for k units is a Fiber invoice that releases x_(last+k), masked as described below, with amount k × unit price and `hash_algorithm: sha256`. Fiber's payment hash is a plain SHA-256 of the masked value, which is not a chain link, so an unpaid invoice reveals nothing that advances progress. (An earlier design used plain SHA-256 for both and leaked k−1 unpaid units per invoice; the domain separation fixes it.)
 - When the payment succeeds, `get_payment` returns `payment_preimage` to the payer: the lender's node only releases the credential when paid.
 - Holding x_j shows j units were paid: apply titloHash j times and compare with x_0. The lender knows x_N from the start, so a credential is lender-released, payment-linked evidence, read together with the signed receipt log.
 - Invoices are generated on demand and priced for every link they reveal, so nobody can skip ahead.
@@ -225,7 +228,7 @@ The Fiber payment preimage is the receipt: the lender cannot be paid without han
 
 ### Append-only ledger
 
-- Integer base units, an idempotency key on every write, and explicit allocations: ownership, deposit, maintenance, fees, refunds and rebates.
+- Integer base units, an idempotency key on every write, and explicit allocations: ownership, deposit, refunds and rebates. Maintenance and fee entries exist in the format, but nothing uses them yet.
 - Refunds are new events; historical evidence is never deleted.
 - Each signed receipt binds the agreement version, payment hash, amount, allocation, sequence number, previous receipt hash and timestamp.
 - Device credentials bind agreement, asset, device, policy version, validity window and a monotonic sequence, so old or replayed credentials are rejected.
@@ -248,8 +251,8 @@ The Fiber payment preimage is the receipt: the lender cannot be paid without han
 | Faulty product, cooling-off window | Hold invoices for the first days (default 7, below Fiber's 14-day hold limit) | Product fine: the lender settles at window end and the days count. Faulty: the buyer taps Return, holds cancel, all money returns, the device locks, the deposit releases |
 | Faulty product, after the window | Keysend with custom_records (agreement ID, reason) | A voluntary lender refund of units paid minus fair use; the ownership ledger is debited; "Recovery pending" until it arrives; the return is anchored on CKB |
 | Rebates, overpayment, goodwill | Keysend with custom_records | Push refund by the lender; not guaranteed without funded collateral |
-| Deposit | CKB cell under the Titlo lock | Releases to the buyer on x_N, or on agreed return with both signatures. The lender can claim it only after a timelock passes without completion |
-| Statutory refund | Calculated from receipts plus anchors | An estimate of the amount recoverable under s.9(2), for a lawyer or court to confirm |
+| Deposit | CKB cell under the Titlo lock | Releases to the buyer on x_N, or on agreed return with both signatures. New agreements have no path for the lender to take it alone |
+| Statutory refund | Calculated from receipts plus anchors | For motor vehicles: an estimate of the amount recoverable under s.9(2), for a lawyer or court to confirm |
 | Refused payment | Buyer-signed payment-attempt record anchored on CKB | Evidence of the attempt, not automatic legal tender; the grace period keeps the asset running |
 
 Fiber v0.10.1 limits checked in the source:
@@ -273,7 +276,7 @@ Fiber v0.10.1 limits checked in the source:
 ### Fiber network
 
 - Three v0.10.1 nodes: the buyer's node runs in the browser (fiber-js); the hub runs on the VPS behind an nginx WSS/TLS proxy; the lender's node runs on the VPS. The live demo falls back to three native nodes if the browser path fails.
-- Routing is multi-hop (buyer to hub to lender). CKB payments can also route through Fiber's public testnet relay nodes; test-naira payments go only through Titlo's hub.
+- Routing is multi-hop (buyer to hub to lender). CKB payments can also route through Fiber's two public testnet relays: tested on 18 December with a real instalment in 2.0 s, over test channels closed afterwards. Test-naira payments go only through Titlo's hub.
 - Channels are funded externally straight from JoyID. The required shutdown script means money always closes back to the buyer's address, so the buyer has self-custody from day one.
 - Currency: testnet CKB (the RUSD faucet is dead) plus the test-naira token. Production uses a licensed naira stablecoin; cNGN is not on CKB today.
 
@@ -282,13 +285,13 @@ Fiber v0.10.1 limits checked in the source:
 - **JoyID:** a passkey wallet with no seed phrase, keys managed by fingerprint or Face ID, already integrated in CCC.
 - **Node key:** encrypted with the WebAuthn PRF extension, so the same passkey acts as the encryption key. Android has the broadest support through Google Password Manager passkeys; iOS works from 18.4.
 - **Recovery:** the passkey syncs through Google. On a new phone, one fingerprint decrypts the backup of the node key, receipts and agreement. Stale channel state is never broadcast, because an old state can be penalised: the restore procedure closes the old channel with the hub and opens a fresh one, and must be tested before it is claimed. A watchtower guards against revoked states but does not replace a valid backup. Proof of payment survives.
-- **Browser isolation:** fiber-js uses SharedArrayBuffer, so its page needs Cross-Origin-Opener-Policy `same-origin` and Cross-Origin-Embedder-Policy `require-corp`. These can break the JoyID popup, so JoyID (redirect flow), fiber-js and external funding are tested separately.
+- **Browser isolation:** fiber-js uses SharedArrayBuffer, so its page needs Cross-Origin-Opener-Policy `same-origin` and Cross-Origin-Embedder-Policy `require-corp`. These can break the JoyID popup, so JoyID opens on separate pages without those headers.
 - **Data size:** fiber-js measured at about 7.4 MB gzipped (16.6 MB raw). It downloads once, is cached by a service worker and loads while the buyer reads the contract.
 - **Android-first:** smartphone ownership in Nigeria reached 75% in 2025, and about 88% of users are on Android.
 
 ### Devices
 
-- **Bike controller (simulator):** stores only the last link, j, units per day, a timestamp and the lender's public key. It hashes up to about 2,000 times to verify a new link, accepts signed day passes, applies a grace period then locks, and unlocks permanently only on a signed completion authorisation or a finalised on-chain title, never from a credential reaching N alone. It works offline; links arrive by QR, BLE or NFC.
+- **Bike controller (simulator):** stores only the last link, j, units per day, a timestamp and the lender's public key. It hashes up to about 2,000 times to verify a new link, accepts signed day passes, applies a grace period then locks, and unlocks permanently only on a signed completion authorisation or a finalised on-chain title, never from a credential reaching N alone. It works offline. In the demo, passes arrive by QR code or inside the page; Bluetooth and NFC are roadmap.
 - **Solar device (simulator):** accepts real OpenPAYGo codes that the backend generates after each Fiber payment. Each code carries a number of activation days the device verifies. The receipt is still the preimage.
 - **Production hardware (roadmap):** a SHA-256 check added to GPS trackers with engine cut-off (₦15k–36k, plus about ₦6k to install), and existing OpenPAYGo devices.
 
@@ -302,7 +305,7 @@ Paste a receipt or agreement ID, or scan the asset's QR. The verifier runs local
 - **Rights pack:** s.6 request and draft statement, s.9 status and refund estimate, draft s.84(4) certificate for human certification, letters.
 - **Returns helper:** drafts the return request and checks the refund amount against receipts.
 - **Payment reconciliation and affordability:** explains why a balance looks wrong; proposes repayments that fit real earnings.
-- **Voice** in English, Pidgin, Yoruba and Hausa (Igbo when a voice is available).
+- **Voice** in English, Pidgin, Yoruba and Hausa (Igbo is roadmap). No native speaker has checked the translations yet.
 - The AI never changes balances, moves funds or decides legal rights.
 - **Grace proposals** based on earnings.
 - **Lender risk summaries** from verified data only.
@@ -380,6 +383,10 @@ Base path `/api/v1`, JSON over HTTPS, bearer authentication for buyer and lender
 
 **Errors:** one JSON shape, `{ "error": { "code", "message", "details" } }`, with codes such as `invoice_exists`, `hold_expired`, `not_authorised`, `limit_exceeded`.
 
+### Paid AI audit for agents and developers (built, testnet)
+
+Developers, other lenders' systems and AI agents can pay per contract audit over Fiber. A call without payment returns HTTP 402 with a hold invoice. The agent pays, the money is held, and Titlo runs the audit. A successful audit settles the payment and returns the report with a signed receipt; a failed audit cancels the invoice and the held money returns. One payment hash buys one audit, and agent spending follows per-key caps and allowlists. A TypeScript client (`@titlo/sdk`, in this repository, not on npm) handles the 402, payment and retry. This adds a per-audit revenue line alongside the share of collections.
+
 ### Documentation shipped
 
 - An OpenAPI 3.1 file generated from the same schemas the server validates against.
@@ -415,12 +422,12 @@ Every known abuse is closed by design, and each technical risk has a mitigation 
 | Risk | Mitigation |
 | --- | --- |
 | 30-second peer timeout (`PEER_CHANNEL_RESPONSE_TIMEOUT`): a phone that vanishes mid-update gets its channel force-closed | The payment screen stays up until status is Success; the app reconnects automatically |
-| 125 payments in flight per channel | Holds are spread across channels |
+| 125 payments in flight per channel | Short rolling holds (at most two care steps at once) and a channel-risk report. Spreading holds across channels is roadmap |
 | Liquidity | The hub is sized for daily volume; the lender rebalances |
 | Always-online nodes | A watchtower beside the hub for the prototype (shared failure domain); an independently operated watchtower and a hosted LSP (Fiber v0.11+) for production |
 | Holds near expiry | Settlement cutoffs, TLC-expiry monitoring, recovery reconciliation and a channel-risk report; 24 h / 72 h policy validated on real routed payments |
 | Channel capacity | Monitor negotiated TLC limits, directional liquidity and outstanding conditional value; 125 in flight is a ceiling, not usable capacity |
-| Compromised agent or backend | App-layer role checks, destination allowlists, amount caps, idempotency and audit logs on top of scoped RPC tokens |
+| Compromised agent or backend | App-layer role checks, refunds only to the buyer's registered node, amount caps, idempotency and audit logs on top of scoped RPC tokens |
 | Browsers cannot use raw P2P | nginx WSS/TLS on the VPS (needs a domain or an sslip.io hostname) |
 
 ### To confirm in the first tests
@@ -441,12 +448,12 @@ Titlo is non-custodial software that produces court-ready evidence; real money m
 ### Legal
 
 - **Evidence:** receipts and anchors are electronic records under Evidence Act 2011 s.84. Proof can be oral or by an s.84(4) certificate (Dickson v Sylva, 2016). The app drafts the certificate for a responsible person to sign; admissibility is for the court.
-- **Hire-Purchase Act:** the product is built around s.3 (disclosures), s.6 (statement of payments, signed by the lender) and s.9 (repossession limits and refunds, subject to its exceptions). A refused payment attempt is evidence, not automatic legal tender. A Spore title is a digital record, not a vehicle registration.
+- **Hire-Purchase Act:** the product is built around s.2 (disclosures), s.6 (statement of payments, signed by the lender) and s.9 (repossession limits and refunds, with its exceptions). The Act covers motor vehicles; most other goods fall outside it (s.1). A refused payment attempt is evidence, not automatic legal tender. A Spore title is a digital record, not a vehicle registration.
 
 ### Regulation
 
-- **Non-custodial (not an automatic exemption):** Titlo never holds money. The buyer's node, keys and channels live on the buyer's phone. The CBN's Regulations for Non-Security Virtual Assets (5 Nov 2026) require a licence for wallets and payment services and recognise self-custody.
-- **Licence fit:** a PSSP licence would not fit anyway; it cannot hold customer funds and needs about ₦100M capital.
+- **Non-custodial (not an automatic exemption):** Titlo never holds money. The buyer's node, keys and channels live on the buyer's phone. The CBN's Regulations for Non-Security Virtual Assets (5 Nov 2026) define non-custodial wallets and **list non-custodial wallet services among the services that need a licence or authorisation** (sections 9.1(b) and 9.2), with at least ₦1 billion in capital (section 16.1). So self-custody does not take Titlo outside the rules; a real launch needs a licensed partner and legal advice.
+- **Licence fit:** a payment licence alone may not fit. Sources disagree on the capital a PSSP licence needs, so check with the CBN.
 - **Launch path:** a licensed partner, a licensed naira stablecoin, and the CBN regulatory sandbox's virtual-asset track (opened 12 Aug 2026).
 - **Hackathon:** testnet only. Mainnet waits for a partner and a security audit. The rules do not require mainnet: a hosted UI plus a video, with a local node shown in the video, is acceptable.
 
@@ -465,6 +472,7 @@ Titlo copies Angaza's proven model — a share of every payment processed plus l
 | Verified repayment data feed | Debt investors, securitisers |
 | Per-check fee to verify a buyer's history | Other lenders |
 | Scheme licensing | ELRA-style government programmes |
+| Per-audit API fee (paid over Fiber, settled only on success) | Developers, AI agents, other lenders |
 
 ### Go-to-market
 
@@ -581,7 +589,7 @@ The money shot is the final payment on a phone: the digital title record and dep
 
 1. WhatsApp link, then fingerprint onboarding.
 2. Pay in test naira (or testnet CKB); the bike unlocks.
-3. Lender-caused downtime day; automatic refund.
+3. Lender-caused downtime day: the held payment is cancelled and the money is confirmed back.
 4. Solar kit arrives faulty on day 2; the buyer taps Return and the money comes back.
 5. Rebate by keysend.
 6. Jump past 60% of the term: Protected, shown by scanning the QR.
@@ -605,4 +613,15 @@ The money shot is the final payment on a phone: the digital title record and dep
 - [KPMG Nigeria Smartphone Study](https://technext24.com/eqb6)
 - [M-KOPA repayment data](https://techcabal.com/?p=190548)
 - [CGAP on PAYGo data sharing](https://cgap.org/sites/default/files/publications/2019_11_Focus_Note_Paygo_Two_Sisters_1.pdf)
+- [Hire-Purchase Act, published text](https://lawcarenigeria.com/hire-purchase-act/)
+- [CBN regulations for non-security virtual assets](https://www.cbn.gov.ng/Out/2026/CCD/REGULATIONS%20FOR%20THE%20OPERATIONS%20OF%20NON-SECURITY%20VIRTUAL%20ASSETS%20IN%20NIGERIA.pdf)
+- [PayGo at a Crossroads, Acumen](https://acumen.org/wp-content/uploads/2026/04/PayGo-at-a-Crossroads.pdf)
+- [Kenyan MPs summon motorcycle loan firms](https://nation.africa/kenya/news/mps-summon-boda-boda-loan-firms-over-theft-repossession-of-bikes-4617574)
+- [Tugende and Goldfinch](https://www.monitor.co.ug/uganda/business/markets/us-lender-stares-at-shs18-6b-loss-from-loan-to-tugende--4336030)
+- [Moove leaves Nigeria](https://www.icirnigeria.org/moove-leaves-n35bn-worth-of-vehicles-for-drivers-quits-nigeria/)
+- [Moove drivers' terms](https://brandspurng.com/2026/12/05/moove-35bn-car-ownership-deal-drivers/)
+- [Federal leasing scheme, April 2026](https://www.thisdaylive.com/2026/04/09/fg-partners-firm-association-to-eliminate-exploitative-hire-purchase-for-tricycle-motorcycle-riders)
+- [MAX funding and profitability](https://allafrica.com/stories/202601190434.html)
+- [Sun King securitisation](https://www.pv-magazine.com/2025/07/29/sun-king-closes-156m-off-grid-solar-deal-in-kenya/)
+- [M-KOPA Kenya, 4.8 million customers](https://m-kopa.com/newsroom/m-kopa-kenya-unlocks-kes-207-billion-in-credit-as-4-8-million-customers-report-rising-digital-and-financial-inclusion)
 - [Nigeria POS agent network](https://www.mexc.com/news/246780)

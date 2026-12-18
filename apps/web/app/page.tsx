@@ -4,7 +4,7 @@ import { TryDemo } from "@/components/TryDemo";
 const STEPS: [string, string][] = [
   ["Accept with a fingerprint", "JoyID signs your agreement and its price goes on CKB, where the lender cannot change it."],
   ["Pay by the day", "Payments travel over Fiber from a node inside this page. Each one gives you a receipt to keep."],
-  ["Own it", "Pay half and you show as Protected; motorbikes and cars need three-fifths. The last payment releases the title record and your deposit."],
+  ["Own it", "Pay three-fifths of a motorbike and you show as Protected: the lender must go to court to take it back. The last payment releases the title record and your deposit."],
 ];
 export default function Home() {
   return (

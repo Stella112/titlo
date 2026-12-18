@@ -36,6 +36,6 @@ Use a phone with Chrome and JoyID. Use a **new** demo: motorbikes created before
 
 **Say** "conditional payment cancellation and confirmed fund recovery", not "automatic refund".
 
-**Claims to avoid:** guaranteed refunds, protection while the phone is offline, legal title, real naira, "first in the world", a real bike lock.
+**Claims to avoid:** court-order protection for solar kits or phones (the Hire-Purchase Act covers motor vehicles), automatic exemption from CBN licensing, guaranteed refunds, protection while the phone is offline, legal title, real naira, "first in the world", a real bike lock.
 
 **If the phone step fails:** show the node-to-node run in `docs/build-log.md`, say that it uses native Fiber nodes, and continue from step 5.

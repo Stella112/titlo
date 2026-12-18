@@ -93,7 +93,7 @@ export function buildServer(defaultToken?: string): McpServer {
   }));
 
   s.registerTool("titlo_get_statement", {
-    title: "Get statement (s.6 / s.9)", description: "Buyer or lender. Hire-Purchase Act statement signed by the lender's CKB key: s.6 (amount paid, instalments due and unpaid with dates, amount still to become payable), s.9 status (paid or tendered vs the half / three-fifths threshold), s.9(2) sum recoverable, and the receipts as evidence. Facts only, not legal advice.",
+    title: "Get statement (s.6 / s.9)", description: "Buyer or lender. Hire-Purchase Act statement signed by the lender's CKB key: s.6 (amount paid, instalments due and unpaid with dates, amount still to become payable), s.9 status (paid or tendered vs the half / three-fifths threshold), s.9(2) sum recoverable, and the receipts as evidence. The Act covers motor vehicles; for most other goods these are progress figures, not legal rights. Facts only, not legal advice.",
     inputSchema: { agreement_id: hex32, language: z.enum(["en", "pcm", "yo", "ha"]).optional().describe("Also return the buyer's letter with the same figures in this language (the signed statement is in English)") }, annotations: { readOnlyHint: true },
   }, wrap(async (a: { agreement_id: string; language?: string }, token) => {
     const st = (await api("GET", `/agreements/${a.agreement_id}/statement`, token)) as Record<string, unknown>;
@@ -137,7 +137,7 @@ export function buildServer(defaultToken?: string): McpServer {
   }, wrap(async (a: { agreement_id: string; scope: string; expires_days: number }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/share`, token, { scope: a.scope, expires_days: a.expires_days }))));
 
   s.registerTool("titlo_build_rights_pack", {
-    title: "Build a rights pack (buyer)", description: "Buyer. Drafts for a dispute: letter to the lender in English, Pidgin (pcm), Yoruba (yo) or Hausa (ha); section 6 request and draft statement; section 9 status and refund estimate; draft s.84(4) certificate for a person to check and sign. Not legal advice.",
+    title: "Build a rights pack (buyer)", description: "Buyer. Drafts for a dispute: letter to the lender in English, Pidgin (pcm), Yoruba (yo) or Hausa (ha); section 6 request and draft statement; section 9 status and refund estimate; draft s.84(4) certificate for a person to check and sign. Section 6 and 9 rights are stated only for motor vehicles. Not legal advice.",
     inputSchema: { agreement_id: hex32, language: z.enum(["en", "pcm", "yo", "ha"]).default("en") }, annotations: { readOnlyHint: true },
   }, wrap(async (a: { agreement_id: string; language: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/rights-pack`, token, { language: a.language }))));
 

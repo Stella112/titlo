@@ -77,7 +77,7 @@ export function auditExtraction(text: string, raw: Extraction) {
   }
   if (credit !== null && charge && Math.abs(credit - cents(charge.amount)) >= 100)
     findings.push({ level: "problem", title: "The stated finance charge does not match", detail: `The contract states ${fmt(cents(charge.amount))}. The real cost above the cash price is ${fmt(credit)}.`, quote: charge.quote });
-  if (!cash) findings.push({ level: "problem", title: "No cash price found", detail: "Hire-Purchase Act s.3 is understood to require the cash price to be disclosed. Ask the lender for it in writing." });
+  if (!cash) findings.push({ level: "problem", title: "No cash price found", detail: raw.asset_type === "other" ? "Ask the lender for it in writing. Without it you cannot see what paying in instalments costs." : "For motor vehicles, section 2 of the Hire-Purchase Act says the owner must state the cash price in writing before the agreement is made. Ask the lender for it." });
   if (!total) findings.push({ level: "check", title: "No total price found", detail: computed === null ? "Ask the lender for the full hire-purchase price." : `By our calculation it is ${fmt(computed)}. Ask the lender to confirm it in writing.` });
   if (!inst || !count) findings.push({ level: "check", title: "The payment schedule is unclear", detail: "We could not find both the instalment amount and how many there are, so the true cost cannot be calculated." });
   for (const f of fees.filter((x) => !x.mandatory)) findings.push({ level: "check", title: `Possible extra charge: ${f.label}`, detail: `${fmt(cents(f.amount))}. Not included in the total above.`, quote: f.quote });

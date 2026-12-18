@@ -11,7 +11,7 @@ import { ApiError } from "./errors.js";
 import { enterCode, issueCode, newPaygo, paygoKey } from "./paygo.js";
 import { affordability, type Topic } from "./assist.js";
 import type { LenderKey } from "./audit.js";
-import { buildPack, LANG_NAME, PACK_NOTES, type Lang, type PackFacts } from "./rights.js";
+import { buildPack, LANG_NAME, NOT_COVERED, PACK_NOTES, type Lang, type PackFacts } from "./rights.js";
 import { checkDemoLimits, demoExpired, DEMO_TENDERS_MAX, type DemoLimits, KeyedLock } from "./demo.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 import type { EventType, Webhooks } from "./webhooks.js";
@@ -75,6 +75,9 @@ function passkeyOf(identity: string, signType: string): string {
   try { const j = JSON.parse(identity) as { publicKey?: unknown; keyType?: unknown }; if (typeof j.publicKey === "string") return `${signType}:${String(j.keyType)}:${j.publicKey.toLowerCase().replace(/^0x/, "")}`; } catch { /* plain public key */ }
   return `${signType}:${identity.toLowerCase()}`;
 }
+
+/** Section 1 of the Hire-Purchase Act covers motor vehicles at any price; motorbikes count as motor vehicles here. */
+const isMotor = (a: { assetType: AssetType }) => a.assetType === "car" || a.assetType === "bike";
 
 export class TitloService {
   private lenderPubkey = "";
@@ -1060,7 +1063,8 @@ export class TitloService {
     const input = this.statementInput(a);
     const big = (v: unknown): unknown => typeof v === "bigint" ? v.toString() : Array.isArray(v) ? v.map(big) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, big(x)])) : v;
     const body = big({
-      title: "Statement under the Hire-Purchase Act (Cap H4) s.6, with s.9 status — testnet",
+      title: isMotor(a) ? "Statement under the Hire-Purchase Act (Cap H4) s.6, with s.9 status — testnet" : "Statement of payments — testnet",
+      act: isMotor(a) ? "Section 1 covers motor vehicles at any price." : `${NOT_COVERED} The s9 figures only show how much of the price is paid.`,
       generated_at: now(),
       network: "testnet",
       ...this.currencyOf(a),
@@ -1087,7 +1091,7 @@ export class TitloService {
         "Each credited link is a hash-chain value; anyone the buyer shares it with can check it against x0 in the agreement record on CKB testnet (/verify).",
         "Units: paid = settled payments; refunded = settled units later refunded; credited = paid - refunded (ownership progress).",
         "A statement of account computed from the ledger and signed by the lender's CKB key (prefix titlo-statement-v1:; check with POST /api/v1/statements/verify). It is not by itself a statutory notice under the Hire-Purchase Act.",
-        "Thresholds and s.6/s.9/s.9(2) headings follow the product specification and have not been checked against the statute text. Tender entries are the buyer's own declarations. Not legal advice. Testnet only. No real money.",
+        "Sections 1, 2, 6 and 9 were compared with the published text of the Act, not by a lawyer. Section 9 has exceptions: after three unpaid instalments the owner may store a motor vehicle until the court decides (9(5)), and it does not apply if the buyer ended the agreement (9(3)). Tender entries are the buyer's own declarations. Not legal advice. Testnet only. No real money.",
       ],
     }) as Record<string, unknown>;
     return signStatement(this.ckb, body);
@@ -1228,7 +1232,7 @@ export class TitloService {
     const a = this.must(id), st = this.status(id), i = this.statementInput(a), s6 = s6Statement(i), s9 = s9Status({ ...i, tenders: [] });
     const m = (v: bigint | string) => this.fmt(a, v), log = await this.syncLog(a);
     return {
-      id: a.id, asset: a.assetDescription, hp: m(a.hpPrice), cash: m(a.cashPrice), deposit: m(a.deposit), paid: m(s9.paid), instalments: m(st.instalments_paid), refunded: m(st.refunded), remaining: m(st.remaining),
+      motor: isMotor(a), id: a.id, asset: a.assetDescription, hp: m(a.hpPrice), cash: m(a.cashPrice), deposit: m(a.deposit), paid: m(s9.paid), instalments: m(st.instalments_paid), refunded: m(st.refunded), remaining: m(st.remaining),
       pct: String(s9.percent_of_hp_price), threshold: st.threshold, thresholdAmount: m(s9.threshold_amount), shortfall: m(s9.shortfall), protected: st.protected,
       attempts: a.tenders.map((t) => ({ at: t.at, amount: m(t.amount), method: t.method, tx: t.txHash ?? null })),
       due: { count: s6.b_due_and_unpaid.count, total: m(s6.b_due_and_unpaid.total) }, future: { count: s6.c_to_become_payable.count, total: m(s6.c_to_become_payable.total) },

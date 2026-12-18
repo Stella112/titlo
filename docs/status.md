@@ -48,7 +48,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Return: deposit back via lender + buyer co-sign (path b) | Implemented, Tested live with a test key, now signed in the separate tab | JoyID signing of this tx not yet verified |
 | Lender taking a title back alone | Removed for new agreements (C29) | Older agreements still carry a 30-day reclaim path, never used |
 | **Statements and legal records** | | |
-| Statements of account (s.6 / s.9 / s.9(2) figures) | Implemented, Tested (arithmetic) | Lender-key-signed data summaries, **not** statutory notices. Statute wording not checked (UNVERIFIED) |
+| Statements of account (s.6 / s.9 / s.9(2) figures) | Implemented, Tested (arithmetic) | Lender-key-signed data summaries, **not** statutory notices. Sections 1, 2, 3, 6 and 9 were compared with the published Act on 18 December, not by a lawyer. Motor vehicles only: other goods above ₦2,000 are outside the Act, and the app says so |
 | Refused-payment records (`/attempts`) | Implemented, Tested | The buyer's own declaration, written on CKB. Evidence of an attempt, not payment: it does not count toward Protected |
 | **Devices and simulators** | | |
 | Bike controller | Simulated | Browser page; unlocks only for lender-signed credentials |
@@ -77,7 +77,8 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Asset page (`/p/<id>`), opened by the code on the bike or kit | Implemented, Tested live in a desktop browser | Paid, refunded and refused totals; checks the Protected record on CKB in the browser |
 | Someone else pays (`/pay`) | Implemented, Tested live (`e2e-features.ts`) | The days go on the buyer's agreement |
 | Repeated requests never run twice (`Idempotency-Key`) | Implemented, Tested live | `features-test.ts`: the same rebate sent 3 times at once pays once |
-| Weekly progress anchors; daily anchor of the lender audit log | Implemented | Audit anchor tested offline. The weekly anchor has not run yet |
+| Weekly progress anchors; daily anchor of the lender audit log | Implemented, Tested | `weekly-live.ts`: the job wrote a real record once the last one was dated 8 days back, and nothing at 6 days (`0xa130776a…eb90`). Audit anchor tested offline |
+| Instalment through Fiber's public relays instead of our hub | Implemented, Tested live | `relay-live.ts`: buyer, relay 1, relay 2, lender in 2.0 s (`0xd5f6cc18…bcf0`), receipt valid. Testnet CKB only; the test channels were closed afterwards |
 | Bike never locks while moving (C15) | Simulated | Simulator has a ride/stop control |
 | Union and scheme totals (`/union`) | Implemented, Tested live (`e2e-features.ts`) | Totals only. The demo scheme is public; others need a key |
 | Payment agent (`/agent`) | Simulated; implemented, tested live (`e2e-features.ts`) | The cash is pretend; the payment uses Titlo's test node, for demo agreements only |
@@ -88,6 +89,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Access tokens on the Fiber RPC (C21) | Implemented, Tested live on all four nodes | `check-tokens.mjs` 12/12: each token works only on its own node and only for its own rights. The nodes also listen on 127.0.0.1 only |
 | Separate watchtower for phone nodes (C19, C25) | Implemented, not fully tested | Its own node and gate run on the server; `check-watch.mjs` 8/8, and a browser node sent it its channel and every update. Punishing an old channel state while a phone is off was not tested. It shares the hub's server. It covers channels opened after the phone connected to it. **Protection for an offline phone is not guaranteed** |
 | Live event subscription from the node (C36) | Roadmap (not built) | The server polls |
+| Igbo; Bluetooth and NFC; revenue-linked and seasonal repayments; holds spread over several channels; maintenance and fee entries in use | Roadmap (not built) | |
 | Naira on-ramp, physical devices, other sectors, mainnet | Roadmap (not built) | |
 
 ## Corrected claims (security review)
@@ -104,6 +106,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
   - After settlement, any refund is a lender-initiated payment. It needs the lender's node to be online and liquid, and nothing guarantees it.
 - **Title.** A Spore is a digital record and evidence of the agreement's completion. It is **not** a legally registered vehicle title, and it does not replace registration with any authority.
 - **Hire-Purchase Act figures.**
-  - The thresholds (½, ⅗ for vehicles), the s.6 heads and the s.9(2) computation follow the product specification. They have **not** been checked against the statute text, so they need counsel's confirmation before any reliance.
+  - The thresholds (½, ⅗ for vehicles), the s.6 heads and the s.9(2) computation were compared with the published Act on 18 December 2026. A lawyer has **not** confirmed them, so get counsel's advice before relying on them.
+  - The Act covers motor vehicles. Other goods are covered only up to ₦2,000 (s.1), so Titlo claims no statutory protection for solar kits or phones.
   - The app does not give legal advice and does not certify evidence.
 - **Sectors.** One financing engine serves every asset type: the same chain, invoices, ledger, credentials, records and title. The only per-asset parameters are the threshold and the simulator art.

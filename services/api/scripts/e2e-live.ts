@@ -93,7 +93,7 @@ const cr3 = await api("GET", `/agreements/${ag.id}/credential`, B);
 const cv3 = await verifyCredential(cr3.credential, ag.lenderCkbPubkey, ag.id);
 check("lender-signed access credential issued after settlement: 3 units credited", cv3.ok && cr3.credential.units_credited === 3 && cr3.credential.access_until > Date.now() + 2.9 * 86_400_000, `seq=${cr3.credential.seq}`);
 
-// 3. hold -> lender cancels -> buyer refunded automatically
+// 3. hold -> lender cancels -> held money returned to the buyer
 const before = await buyerBalance(hubPubkey);
 const hold = await api("POST", `/agreements/${ag.id}/invoices`, B, { kind: "hold", hold_seconds: 3600 });
 log(`hold day=${hold.link_index} payment_hash=${hold.payment_hash} deadline=${hold.hold_deadline}`);

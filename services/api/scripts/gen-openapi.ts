@@ -24,7 +24,7 @@ const routes: Route[] = [
   { m: "post", p: "/agreements/{id}/node-funding", a: "buyer", s: "One-time testnet CKB starter funds for the browser node", body: "nodeFunding", ok: 201 },
   { m: "post", p: "/agreements/{id}/invoices", a: "buyer", s: "Create a Fiber invoice for N units (normal or hold). Never pays.", body: "invoice", ok: 201 },
   { m: "post", p: "/agreements/{id}/holds/{day}/settle", a: "lender", s: "Settle a hold invoice (reveal the link)" },
-  { m: "post", p: "/agreements/{id}/holds/{day}/cancel", a: "lender", s: "Cancel a hold invoice (buyer refunded automatically). Optional reason.", body: "cancelHold" },
+  { m: "post", p: "/agreements/{id}/holds/{day}/cancel", a: "lender", s: "Cancel a hold invoice (the held money goes back to the buyer; confirm recovery). Optional reason.", body: "cancelHold" },
   { m: "post", p: "/agreements/{id}/returns", a: "buyer", s: "Return the product: cancel holds, optional keysend refund; CKB record", body: "ret", ok: 201 },
   { m: "post", p: "/contracts/check", a: "public", s: "AI contract check (advisory, not legal advice). The AI quotes clauses and figures; the server checks every quote against the text and does all sums. Nothing is stored. Rate limited.", body: "contractCheck" },
   { m: "post", p: "/agreements/{id}/attempts", a: "buyer", s: "Record a refused payment attempt as evidence (the buyer's own statement, not payment); CKB record", body: "tender", ok: 201 },

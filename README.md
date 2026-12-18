@@ -67,7 +67,7 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 **Limits to know**
 - A phone that stays offline is not guaranteed protection. Our watchtower can act for it, but it shares the hub's server and its punishment step was not tested.
 - Refunds after settlement are voluntary payments by the lender. Nothing guarantees them.
-- The Hire-Purchase Act wording and thresholds have not been checked by a lawyer. Documents are drafts, not legal advice.
+- The Hire-Purchase Act text was compared with the published Act, not by a lawyer. It covers motor vehicles; a solar kit is probably outside it (section 1), so the app makes no legal claim for those. Documents are drafts, not legal advice.
 - The Pidgin, Yoruba and Hausa texts have not been checked by a native speaker.
 - The demo pays for its buyers' channel funding from a test wallet.
 

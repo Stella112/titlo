@@ -3,7 +3,8 @@
  * Product source: docs/product.md ("The law protects buyers…", "Payment modes and refunds").
  *  - s.6: signed statement of payments — amount paid; amount due and unpaid (each unpaid instalment with due date);
  *         amount still to become payable (future instalments with due dates).
- *         UNVERIFIED: the three heads follow the s.6(1) wording as commonly cited; not checked against the Act's text (build-log).
+ *         Compared with the published s.6(1) on 18 Dec 2026 (build-log), not by counsel. The request must be in writing, with 20 kobo.
+ *  - s.1: motor vehicles at any price; other goods only up to a hire-purchase price of 2,000 naira.
  *  - s.9: once half of the hire-purchase price is paid or tendered (three-fifths for motor vehicles), the owner
  *         cannot recover the goods without a court order.
  *  - s.9(2): a recovery without a court order ends the agreement and the hirer may recover all sums paid

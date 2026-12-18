@@ -91,7 +91,8 @@ curl -s -X POST $API/agreements -H "authorization: Bearer $LENDER" -H 'content-t
 `GET /agreements/{id}/statement` needs the buyer's token (from the agreement link `#k=…`) or a lender key. It returns a statement signed by the lender's CKB key:
 
 - `s6`: (a) amount paid, with receipts; (b) instalments due and unpaid, each with its due date; (c) instalments still to become payable, with first and last due dates. The schedule is one instalment a day from acceptance, and grace days shift it.
-- `s9`: paid against the threshold (1/2, or 3/5 for motor vehicles, including motorbikes), and whether a court order is now required to repossess.
+- `s9`: paid against the threshold (1/2, or 3/5 for motor vehicles, including motorbikes), and, for motor vehicles, whether a court order is now required to repossess (exceptions: s.9(3) and s.9(5)).
+- `act`: whether the Act covers these goods. It covers motor vehicles; other goods only up to ₦2,000 (section 1), and then `s9` and `s9_2` are progress figures, not legal rights.
 - `s9_2`: the sum recoverable if the goods are taken without a court order: deposit plus instalments received, less refunds already made.
 - `evidence`: receipts, refunds, returns, tenders and anchors.
 

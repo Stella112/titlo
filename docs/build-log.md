@@ -1211,3 +1211,20 @@ All three Fiber nodes run on one server, so these times leave out real network d
 - **Found while checking:** the demo button refused visitors ("the testnet wallet needs a top-up") with 45,736 CKB free. Demos that were accepted or opened hours ago and then left still held money back. They now hold it for two hours, and the wallet floor is 10,000 CKB instead of 20,000. `demo-limits-test` 13/13.
 - **Deployed 19:43 UTC** (`20261218194242`). The live suite with tokens on had passed except `e2e-features.ts`, stopped by the wallet message above; rerun after the deploy: PASS 19:48:24, 18 checks. `e2e-side.ts` PASS, 14 s. `titlo.xyz`: pages 200, a new demo opens, live sign-in refuses a reused code.
 - **Found while checking the live MCP server:** status, verify, invoice and rebate replies worded tNGN amounts as CKB ("0.001 CKB" for 800 tNGN). The data was right, the sentence was wrong. Fixed; `tools-test.ts` PASS with a currency check.
+
+## Matching the description to the build (18 Dec 2026, 19:54 to 20:15 UTC)
+
+**Public relays.** `relay-live.ts`, 20:00:57: instalment `0xd5f6cc18bc1cf9866e5ed5e2b56e94cfdaae0a9e6cbba13945376597bd37bcf0` paid buyer, relay 1, relay 2, lender in 2,023 ms; fee 200,100 shannons on 1 CKB; receipt valid; one day credited. Channels `0xf518872a…e6bb` and `0x07b9d80c…a9a5` opened with 600 CKB each and closed cooperatively afterwards.
+- 499 CKB, as in `docs/public-nodes.md`, got no answer: fnn 0.10.1 reserves 100 CKB, which leaves 399, under the relays' 400 minimum (our reading; 600 worked at once).
+- `build_router` adds 160 minutes per hop, but `send_payment_with_router` checks each channel's own `tlc_expiry_delta` (4 hours), so its own route is refused until the hop times are raised.
+
+**Weekly record.** `weekly-live.ts`, 20:00:33 PASS: the server's own job, on a copy of one agreement with its dates moved back. 6 days: nothing. 8 days: `0xa130776a0d9097cf52abbbc97218e4a160faf0bb14995d28cd2f29d30742eb90`, read back with a valid signature and no raw receipt. No new payments: no second record.
+
+**Corrections from the published Hire-Purchase Act** (lawcarenigeria.com; not checked by a lawyer)
+- The cash-price duty is in section 2, not section 3. The contract checker and the description were wrong.
+- Section 1 covers goods other than motor vehicles only up to 2,000 naira, so solar kits are probably outside the Act. The asset page, agreement page, letters, statement and rights pack no longer claim its protection for them.
+- Section 6 needs a written request and 20 kobo for expenses. Section 9(5) lets the owner store a vehicle after three unpaid instalments. Both added.
+
+**Corrections from the CBN regulations** (PDF read): section 9.1(b) lists non-custodial wallet services among those that need a licence, and section 16.1 sets 1 billion naira in capital. The description had implied that self-custody avoids this.
+
+**Market figures** were compared with public sources, listed in `docs/product.md`; seven were corrected or attributed.

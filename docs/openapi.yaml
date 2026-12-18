@@ -1119,7 +1119,7 @@
     },
     "/agreements/{id}/holds/{day}/cancel": {
       "post": {
-        "summary": "Cancel a hold invoice (buyer refunded automatically). Optional reason.",
+        "summary": "Cancel a hold invoice (the held money goes back to the buyer; confirm recovery). Optional reason.",
         "tags": [
           "lender"
         ],
