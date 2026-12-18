@@ -420,7 +420,7 @@ export class TitloService {
       const used = this.demoAddr.n.get(address) ?? 0;
       const demos = this.store.all().filter((a) => a.demo).map((a) => ({ createdAt: a.createdAt, accepted: !!a.acceptance, funded: !!a.nodeFunding }));
       checkDemoLimits(l, demos, used, await this.ckb.getBalance());
-      // 7 x 100 tNGN + 100 deposit: Protected after 3 days paid, complete after 7. Small, to spare hub liquidity.
+      // 7 x 100 tNGN + 100 deposit: Protected after 3 days paid for solar (1/2), 4 for the bike (3/5); complete after 7. Small, to spare hub liquidity.
       const a = await this.createAgreement({ assetType: asset, assetDescription: asset === "solar" ? "Demo solar home kit (testnet)" : "Demo motorbike (testnet)", n: 7, currency: "tNGN",
         coolingOffDays: 0, unitPrice: 10_000n, cashPrice: 70_000n, hpPrice: 80_000n, deposit: 10_000n, demo: true });
       this.demoAddr.n.set(address, used + 1);
@@ -444,8 +444,8 @@ export class TitloService {
       id, createdAt: now(), assetType: i.assetType, assetDescription: i.assetDescription, n: i.n,
       unitPrice: i.unitPrice.toString(), cashPrice: i.cashPrice.toString(), hpPrice: i.hpPrice.toString(),
       deposit: i.deposit.toString(),
-      // CLAUDE.md §3: Protected after half; three-fifths for vehicles.
-      threshold: i.assetType === "car" ? { num: 3, den: 5 } : { num: 1, den: 2 },
+      // CLAUDE.md §3: Protected after half; three-fifths for motor vehicles, which includes motorbikes (C9).
+      threshold: i.assetType === "car" || i.assetType === "bike" ? { num: 3, den: 5 } : { num: 1, den: 2 },
       buyerPubkey: i.buyerPubkey ?? "", buyerLockHash: i.buyerLockHash ?? ZERO32, buyerTokenHash: undefined, lenderPubkey: this.lenderPubkey, lenderCkbPubkey: this.ckb.publicKey,
       x0: await chainRoot(seed, id, i.n, 2), seedEnc: this.store.encryptSeed(seed), chainVersion: 2,
       chain: newChainState(i.n), invoices: [], receipts: [], refunds: [], returns: [], tenders: [],
@@ -843,7 +843,7 @@ export class TitloService {
     const days = Math.max(0, Math.floor((at - start) / 86_400_000) + 1);
     const grace = (a.grace ?? []).reduce((s, g) => s + g.days, 0);
     const due = Math.min(a.n, Math.max(0, days - grace));
-    const units = Math.max(0, due - a.chain.last);
+    const units = Math.max(0, due - this.planBase(a).last); // days already paid but held in cooling-off are not arrears
     return { units_due: due, units_paid: a.chain.last, arrears_units: units, arrears_amount: (BigInt(units) * BigInt(a.unitPrice)).toString(), since: new Date(start).toISOString(), grace_days: grace };
   }
   listArrears(minUnits = 1) {

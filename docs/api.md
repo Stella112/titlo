@@ -29,7 +29,7 @@ curl -X POST $B/verify/chain $J -d '{"agreement_tx":"0x0da49e4f56ffb34439f3bb664
 curl -X POST $B/agreements/$AG/invoices -H "authorization: Bearer $BUYER" $J -d '{"units":1}'
 curl -X POST $B/agreements/$AG/invoices -H "authorization: Bearer $BUYER" $J -d '{"units":1,"kind":"hold","hold_seconds":86400}'
 curl -X POST $B/agreements/$AG/returns  -H "authorization: Bearer $BUYER" $J -d '{"reason":"faulty_product","refund_units":1}'
-curl -X POST $B/agreements/$AG/tender   -H "authorization: Bearer $BUYER" $J -d '{"amount":"100000000","method":"cash","note":"agent refused payment"}'
+curl -X POST $B/agreements/$AG/attempts -H "authorization: Bearer $BUYER" $J -d '{"amount":"100000000","method":"cash","note":"agent refused payment"}'
 curl -X POST $B/agreements/$AG/grace    -H "authorization: Bearer $BUYER" $J -d '{"days":1,"reason":"sick"}'
 curl -X POST $B/agreements/$AG/share    -H "authorization: Bearer $BUYER"
 curl -X POST $B/agreements/$AG/accept   -H "authorization: Bearer $BUYER" $J -d '{"address":"ckt1…","signature":"…","identity":"…","sign_type":"JoyId"}'
@@ -64,7 +64,7 @@ Not yet built: `/schemes/{id}/summary` (Phase 12).
 
 ## Public demo agreements
 
-`POST /demo/agreements` needs no key and no body. It returns `{ id, buyer_token, network }` for a new 7 x 100 tNGN (testnet) bike agreement.
+`POST /demo/agreements` needs no key. The optional body `{ "asset": "solar" }` picks the solar kit (default `bike`). It returns `{ id, buyer_token, network }` for a new 7 x 100 tNGN (testnet) agreement.
 
 ```bash
 curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/demo/agreements
@@ -93,7 +93,7 @@ curl -s -X POST $API/agreements -H "authorization: Bearer $LENDER" -H 'content-t
 `GET /agreements/{id}/statement` needs the buyer's token (from the agreement link `#k=…`) or a lender key. It returns a statement signed by the lender's CKB key:
 
 - `s6`: (a) amount paid, with receipts; (b) instalments due and unpaid, each with its due date; (c) instalments still to become payable, with first and last due dates. The schedule is one instalment a day from acceptance, and grace days shift it.
-- `s9`: paid or tendered against the threshold (1/2, or 3/5 for vehicles), and whether a court order is now required to repossess.
+- `s9`: paid against the threshold (1/2, or 3/5 for motor vehicles, including motorbikes), and whether a court order is now required to repossess.
 - `s9_2`: the sum recoverable if the goods are taken without a court order: deposit plus instalments received, less refunds already made.
 - `evidence`: receipts, refunds, returns, tenders and anchors.
 
@@ -104,4 +104,24 @@ curl -s $B/agreements/$AG/statement -H "authorization: Bearer $BUYER_TOKEN" > st
 curl -s -X POST $B/statements/verify -H 'content-type: application/json' --data @statement.json   # {"ok":true,...}
 ```
 
-`GET /agreements/{id}/status` also returns `tendered`, `paid_or_tendered`, `percent_complete`, `protected_by_receipts` and `title_released`. `protected` follows s.9 ("paid or tendered"). The on-chain Protected cell is written only when receipts alone reach the threshold, so anyone can re-check it from the chain.
+`GET /agreements/{id}/status` also returns `tendered`, `paid_or_tendered`, `percent_complete`, `protected_by_receipts` and `title_released`. `protected` counts receipts only; refused payments are shown separately and never count. The on-chain Protected cell follows the same rule, so anyone can re-check it from the chain.
+
+## Contract check (AI, advisory)
+
+`POST /contracts/check` with `{ "text": "…" }` (80 to 20,000 characters). No key. Returns `figures` (each with its quote), `computed`, `findings`, `corrections` and `unverified`. The text goes to Fortytwo and is not stored by Titlo. Limits: 20 checks per network address and 200 in total per UTC day.
+
+## Masked invoices
+
+`POST /agreements/{id}/invoices` returns `nonce` for normal invoices. After paying, the ownership link is `preimage XOR SHA256("TITLO_PAD_V1" || agreement_id || nonce)` (32-byte values). `@titlo/core` exports `unmaskPreimage`.
+
+## Signed receipt log
+
+`GET /agreements/{id}/receipts` also returns `log`, `log_head` and `lender_pubkey`. Check them with `verifyReceiptLog` from `@titlo/ckb`.
+
+## Refused payments
+
+`POST /agreements/{id}/attempts` (older name: `/tender`) records the buyer's statement that a payment was refused. The webhook is `attempt.recorded`.
+
+## Simulated solar device
+
+`GET /agreements/{id}/solar` lists OpenPAYGO codes; `POST /agreements/{id}/solar/code` with `{ "code": "123456789" }` enters one.

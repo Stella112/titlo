@@ -3,6 +3,7 @@
  * Writes agreement, protected, anchor, tender and return cells via the API, then verifies
  * using only chain data (independent reader + POST /verify/chain), including tamper cases.
  */
+import { unmaskPreimage, type Hex32 } from "@titlo/core";
 import { FiberClient, channelStateName } from "@titlo/fiber";
 import { ccc, readRecord, testnetClient, EXPLORER } from "@titlo/ckb";
 
@@ -44,13 +45,13 @@ log(`agreement ${ag.id} tx=${agTx}`);
 const inv = await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 2 });
 const p = await buyer.sendPayment({ invoice: inv.invoice, timeout: "0x78", max_fee_amount: `0x${(CKB / 10n).toString(16)}` });
 const paid = await until("payment success", async () => { const x = await buyer.getPayment(p.payment_hash); return x.status === "Success" ? x : null; });
-const receipt = paid.payment_preimage!;
+const receipt = await unmaskPreimage(paid.payment_preimage as Hex32, ag.id, inv.nonce);
 log(`paid 2 units payment_hash=${p.payment_hash} buyer receipt x_2=${receipt}`);
 const protTx = await until("protected tx", async () => (await api("GET", `/agreements/${ag.id}/onchain`)).protected_tx);
 
 // 3. anchor, tender, return cells
 const anchor = await api("POST", `/agreements/${ag.id}/anchor`, L);
-const tender = await api("POST", `/agreements/${ag.id}/tender`, B, { amount: String(CKB), method: "cash", note: "Agent refused cash instalment (test)" });
+const tender = await api("POST", `/agreements/${ag.id}/attempts`, B, { amount: String(CKB), method: "cash", note: "Agent refused cash instalment (test)" });
 const ret = await api("POST", `/agreements/${ag.id}/returns`, B, { reason: "faulty_product", refund_units: 0 });
 const txs = { agreement: agTx, protected: protTx, anchor: anchor.txHash, tender: tender.txHash, return: ret.txHash };
 for (const [k, h] of Object.entries(txs)) log(`tx ${k.padEnd(9)} ${EXPLORER}${h}`);

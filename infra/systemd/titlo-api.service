@@ -4,6 +4,7 @@ After=network-online.target titlo-fnn@lender.service
 Wants=titlo-fnn@lender.service
 
 [Service]
+OOMScoreAdjust=-600
 Type=simple
 User=ubuntu
 WorkingDirectory=/opt/titlo/app/services/api

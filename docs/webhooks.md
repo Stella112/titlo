@@ -21,7 +21,7 @@ curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorizati
 | `hold.cancelled` | the lender cancelled a held day; the buyer is refunded automatically | `day`, `payment_hash`, `amount`, `reason` |
 | `hold.expired` | the hold deadline passed and it was cancelled (refund) | same as `hold.cancelled` |
 | `return.requested` | the buyer returned the product | `return_id`, `reason`, `refund_amount`, `holds_cancelled`, `status` |
-| `tender.recorded` | a refused payment was recorded as tender (CKB record) | `tender_id`, `amount`, `method`, `tx` |
+| `attempt.recorded` | the buyer recorded a refused payment attempt (CKB record; evidence, not payment) | `tender_id`, `amount`, `method`, `tx` |
 | `protected.reached` | the Protected record was written (threshold paid) | `j`, `threshold`, `protected_tx` |
 | `title.released` | the title Spore and deposit were released to the buyer on CKB | `spore_id`, `release_tx`, `buyer_address` |
 

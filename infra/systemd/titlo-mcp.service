@@ -4,6 +4,7 @@ After=network-online.target titlo-api.service
 Wants=titlo-api.service
 
 [Service]
+OOMScoreAdjust=-600
 Type=simple
 User=ubuntu
 WorkingDirectory=/opt/titlo/app/services/mcp

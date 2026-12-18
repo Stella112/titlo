@@ -8,7 +8,7 @@ export default {
   transpilePackages: ["@titlo/core", "@titlo/ckb"],
   poweredByHeader: false,
   // Local testing only: Caddy does this routing on the server.
-  async rewrites() { return process.env.TITLO_DEV_API ? [{ source: "/api/:path*", destination: `${process.env.TITLO_DEV_API}/api/:path*` }] : []; },
+  async rewrites() { return process.env.NODE_ENV === "development" ? [{ source: "/api/:path*", destination: "http://127.0.0.1:8840/api/:path*" }] : []; },
   async headers() {
     return [
       // fiber-js needs SharedArrayBuffer -> cross-origin isolation on the pay page only.

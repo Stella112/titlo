@@ -1064,3 +1064,23 @@ E2E RESULT: PASS
   - 3 days paid → Protected by receipts, credential verifies; 7 days paid → title + deposit to the buyer, `0xafd3643e…1ff5`.
 - **Measured cost:** 94,265.97 → 89,107.97 = 5,158 CKB for that run, 2 tenders included. The first reserve estimate (4,000) was too low; raised to 5,500.
 - **Browser pane (375x812):** button → agreement page, no key in the URL, JoyID button enabled, "Continue my demo" on return. Not tested: JoyID and payment on a phone.
+
+## Corrections v2 list ("Start the list"), 2026-12-18
+**Built:** masked invoices (C14), signed and linked receipt log (C13), AI contract auditor, lender screen, OpenPAYGO solar device, refused-payment wording, moving-bike rule (C15), Protected from receipts only.
+
+**Corrections**
+- C1: the code keeps tags `TITLO/seed/v2` and `TITLO/chain/v2` with the agreement id in the seed step (Maris approved). It stops the same leak.
+- C9: motorbikes now use 3/5, like cars. They used 1/2 until 11:52 UTC; agreements made before then keep 1/2 on CKB.
+- `openpaygo` 0.0.8: the decoder needs `usedCounts: [0]` at the start, unlike its README. The README's example token does not decode; the package's `sample_tokens.json` vectors do (18/18).
+- Arrears no longer count days whose payment is held in the cooling-off window.
+
+**Offline (seen passing):** core 58/58, ckb 18/18, `invoice-log-test` 13/13, `paygo-test` 9/9, `demo-limits-test` 12/12, `demo-route-test` (with the 1/2 and 3/5 cases), `contract-audit-live` 23/23 (real AI calls).
+
+**Local browser check (375x812, stand-in Fiber node):** `/check`, `/lender` (collect, create), `/sim/solar` (code accepted, replay refused), signed log checked on the pay page.
+
+**Deployed ~11:51 UTC.** Live checks:
+- `/check` on the public site: total 2,203,000 against 2,074,000 stated, 129,000 missing.
+- Public MCP: 15 tools; `titlo_check_contract` gives the same result.
+- `e2e-live.ts` PASS 11:52:34-11:53:52, agreement `0xad0a72e6...c026`, 3-unit payment hash `0xd242f03e...baab`: a second 3-unit invoice replaced the unpaid one, the raw preimage was rejected as a link, the unmasked one verified, and the receipt log verified.
+
+**Outage 11:17-11:42 UTC:** the VPS ran out of memory (no swap). The kernel killed another project's job, `prism-validate` (about 2 GB, no memory limit, runs hourly at about :21). Titlo's services did not restart. Titlo's units now have `OOMScoreAdjust=-600`, so the kernel prefers to kill something else. That does not prevent another freeze.

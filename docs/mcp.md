@@ -39,6 +39,7 @@ All ids and receipts are `0x` followed by 64 hex characters.
 | `titlo_get_agreement` | public | `agreement_id` | Terms, x0, on-chain references, status |
 | `titlo_get_status` | public | `agreement_id` | Units paid and total, total paid, remaining, Protected, pending holds |
 | `titlo_get_statement` | buyer or lender | `agreement_id` | Hire-Purchase Act statement signed by the lender's CKB key: s.6 (paid / due and unpaid / to become payable, with dates), s.9 status (paid or tendered vs threshold), s.9(2) sum recoverable, and the receipts as evidence. Check the signature with `POST /api/v1/statements/verify`. |
+| `titlo_check_contract` | public | `text` (the contract) | AI guidance, not legal advice: clauses with quotes, real total cost, mismatches and proposed corrections. The text goes to Fortytwo. |
 | `titlo_request_invoice` | buyer | `agreement_id`, `units` (1–60) | A Fiber invoice and its amount, plus a link to pay in the app. **Not paid.** |
 | `titlo_request_return` | buyer | `agreement_id`, `reason` (`faulty_product`, `cooling_off`, `lender_downtime` or `other`), `refund_units` | Cancels pending holds and, optionally, refunds by keysend. Writes a return record on CKB. |
 | `titlo_request_grace` | buyer | `agreement_id`, `days` (1–3), `reason` | A day pass signed with the lender's CKB key. The bike controller verifies it. Maximum 3 grace days per agreement. |
@@ -51,7 +52,7 @@ All ids and receipts are `0x` followed by 64 hex characters.
 | `titlo_list_arrears` | lender | none | Agreements behind schedule (1 instalment per day from acceptance, net of grace days). |
 | `titlo_export_portfolio` | lender | none | Every agreement with totals, on-chain refs and its latest receipt, which can be checked with `/verify/chain`. |
 
-Deferred to Phase 10: `titlo_check_contract` and `titlo_build_rights_pack` (AI).
+Not built: `titlo_build_rights_pack`.
 
 ## Resources
 

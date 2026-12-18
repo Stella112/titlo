@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+OOMScoreAdjust=-600
 Type=simple
 User=ubuntu
 WorkingDirectory=/opt/titlo/nodes/%i

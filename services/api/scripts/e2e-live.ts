@@ -4,8 +4,8 @@
  * Env: API_URL, API_BEARER_LENDER, API_BEARER_BUYER, BUYER_RPC_URL.
  */
 import { FiberClient, channelStateName } from "@titlo/fiber";
-import { ccc, verifyCredential } from "@titlo/ckb";
-import { sha256, verifyLink, type Hex32 } from "@titlo/core";
+import { ccc, verifyCredential, verifyReceiptLog } from "@titlo/ckb";
+import { sha256, unmaskPreimage, verifyLink, type Hex32 } from "@titlo/core";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1";
 const L = process.env.API_BEARER_LENDER!;
@@ -70,15 +70,19 @@ const stU = await api("GET", `/agreements/${ag.id}/status`);
 check("unpaid invoice's payment hash verifies at no index (0..N) and credits nothing", leaks === 0 && stU.units_credited === 0, `payment_hash=${unpaid.payment_hash}`);
 
 // 2. pay 3 units
+const unpaid3 = await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 3 });
 const inv3 = await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 3 });
+check("unpaid 3-unit invoice replaced by another 3-unit invoice with a new hash (nothing burned)", inv3.units === 3 && inv3.link_index === 3 && inv3.payment_hash !== unpaid3.payment_hash);
 log(`invoice 3 units amount=${inv3.amount} payment_hash=${inv3.payment_hash} link_index=${inv3.link_index}`);
 const p3 = await pay(inv3.invoice);
 const done3 = await until("payment success", async () => { const p = await buyer.getPayment(p3.payment_hash); return p.status === "Success" ? p : p.status === "Failed" ? (() => { throw new Error(p.failed_error ?? "failed"); })() : null; });
 const st3 = await until("api sees 3 units", async () => { const s = await api("GET", `/agreements/${ag.id}/status`); return s.units_paid === 3 ? s : null; });
 check("3 units paid via Fiber, API status units_paid=3", st3.units_paid === 3, `buyer_preimage=${done3.payment_preimage} total_paid=${st3.total_paid}`);
-const v = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 3 });
-const vBad = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 2 });
-check("buyer's preimage verifies against x0 as j=3; tampered index j=2 rejected", v.valid === true && vBad.valid === false);
+const link3 = await unmaskPreimage(done3.payment_preimage as Hex32, ag.id, inv3.nonce);
+const v = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: link3, j: 3 });
+const vRaw = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 3 });
+const vBad = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: link3, j: 2 });
+check("buyer's unmasked preimage verifies against x0 as j=3; raw preimage and tampered index j=2 rejected", v.valid === true && vRaw.valid === false && vBad.valid === false);
 check("payment hash = SHA256(preimage) and is not itself a chain link", (await sha256(done3.payment_preimage as Hex32)) === inv3.payment_hash.toLowerCase()
   && !(await verifyLink(inv3.payment_hash as Hex32, 2, ag.x0 as Hex32, { version: 2 })));
 // Review pt 2/8: receipts are private, the device credential comes from the reconciled ledger.
@@ -144,10 +148,13 @@ check("after the 1-unit refund: ledger paid 4, refunded 1, credited 3; new signe
   && cr5.credential.seq > cr4.credential.seq && cr5.credential.access_until <= Date.now() && !cr5.credential.permanent);
 
 // 5. tender recorded
-const tender = await api("POST", `/agreements/${ag.id}/tender`, B, { amount: String(CKB), method: "cash", note: "Lender agent refused cash instalment at shop (test)" });
+const tender = await api("POST", `/agreements/${ag.id}/attempts`, B, { amount: String(CKB), method: "cash", note: "Lender agent refused cash instalment at shop (test)" });
 const full = await api("GET", `/agreements/${ag.id}`, B);
-check("tender recorded and readable", full.tenders.length === 1 && full.tenders[0].recordHash === tender.recordHash, `tender_id=${tender.id} record_hash=${tender.recordHash}`);
+check("refused payment attempt recorded and readable", full.tenders.length === 1 && full.tenders[0].recordHash === tender.recordHash, `tender_id=${tender.id} record_hash=${tender.recordHash}`);
 
+const rcl = await api("GET", `/agreements/${ag.id}/receipts`, B);
+const lv = await verifyReceiptLog(rcl.log, ag.lenderCkbPubkey, ag.id, rcl.log_head);
+check("signed receipt log verifies and its units match the ledger", lv.ok && lv.units === (await api("GET", `/agreements/${ag.id}/status`)).units_credited, `${rcl.log.map((e: { type: string }) => e.type).join(",")} ${lv.reason ?? ""}`);
 const fin = await api("GET", `/agreements/${ag.id}/status`);
 log("FINAL STATUS", JSON.stringify(fin));
 log(failures === 0 ? "E2E RESULT: PASS" : `E2E RESULT: FAIL (${failures})`);

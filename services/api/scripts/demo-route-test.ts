@@ -29,4 +29,9 @@ const low = await post("/demo/agreements", "8.8.4.4"); check("wallet floor refus
 balance = 100_000n * 100_000_000n;
 await post("/demo/agreements", "8.8.4.4"); await post("/demo/agreements", "8.8.4.4");
 check("daily cap refuses a new address", /all taken/.test((await post("/demo/agreements", "1.0.0.1")).body));
+const paid = (asset: string, days: number) => { const a = store.all().find((x) => x.assetType === asset)!; a.receipts = Array.from({ length: days }, (_, k) => ({ j: k + 1, link: a.x0, paymentHash: a.x0, units: 1, amount: "10000", paidAt: new Date().toISOString() })); return svc.status(a.id); };
+svc.demoLimits = { ...svc.demoLimits!, perDay: 99 }; const sol = await post("/demo/agreements", "7.7.7.7", undefined, { asset: "solar" });
+check("solar demo created; unknown product refused", sol.statusCode === 201 && (await post("/demo/agreements", "7.7.7.8", undefined, { asset: "house" })).statusCode === 400);
+check("motorbike: not Protected at 50%, Protected at 62.5% (3/5)", !paid("bike", 3).protected && paid("bike", 4).protected && paid("bike", 4).threshold === "3/5");
+check("solar: Protected at 50% (1/2)", !paid("solar", 2).protected && paid("solar", 3).protected);
 process.exit(bad ? 1 : 0);

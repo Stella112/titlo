@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { FiberClient, channelStateName } from "@titlo/fiber";
 import { ccc, testnetClient, EXPLORER, fmtTngn, tngnBalance } from "@titlo/ckb";
 import { findSpore } from "@ckb-ccc/spore";
+import { unmaskPreimage, type Hex32 } from "@titlo/core";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1";
 const L = process.env.API_BEARER_LENDER!;
@@ -69,7 +70,7 @@ const st2 = await until("api sees 2 units", async () => { const s = await api("G
 const c1 = await tChan();
 check("2 instalments paid in tNGN via hub; status currency tNGN", p2.status === "Success" && st2.currency === "tNGN" && st2.label === "tNGN (testnet)" && c0.local - c1.local >= 1_000n * NAIRA,
   `payment_hash ${p2.payment_hash} total_paid ${fmtTngn(st2.total_paid)} channel ${fmtTngn(c0.local)} -> ${fmtTngn(c1.local)}`);
-const v = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: p2.payment_preimage, j: 2 });
+const v = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: await unmaskPreimage(p2.payment_preimage as Hex32, ag.id, inv2.nonce), j: 2 });
 check("receipt verifies against x0 (j=2)", v.valid === true);
 
 // hold -> cancel -> tNGN refunded
