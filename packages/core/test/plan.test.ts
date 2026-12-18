@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyPaid, buildChain, chainInvoiceParams, holdInvoiceParams, markIssued, minUnits, newChainState, planHold,
-  planInvoice, priceFor, sha256, MIN_FINAL_EXPIRY_DELTA_MS, MAX_FINAL_EXPIRY_DELTA_MS, type Hex32,
+  applyPaid, buildChain as buildChainV, chainInvoiceParams, holdInvoiceParams, markIssued, minUnits as minUnitsV, newChainState, planHold,
+  planInvoice as planInvoiceV, priceFor, sha256, MIN_FINAL_EXPIRY_DELTA_MS, MAX_FINAL_EXPIRY_DELTA_MS, type ChainState, type Hex32,
 } from "../src/index";
+
+// LEGACY v1 planning (payment_hash = previous chain link). v2 planning is tested in chain-v2.test.ts.
+const buildChain = (s: Hex32, a: Hex32, n: number) => buildChainV(s, a, n, 1);
+const planInvoice = (s: ChainState, k: number) => planInvoiceV(s, k, 1);
+const minUnits = (s: ChainState) => minUnitsV(s, 1);
 
 const SEED = ("0x" + "22".repeat(32)) as Hex32;
 const AID = ("0x" + "c0".repeat(32)) as Hex32;

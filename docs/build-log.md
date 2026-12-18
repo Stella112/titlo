@@ -889,3 +889,141 @@ Maris pasted the full product description. It is saved as `docs/product.md` and 
   - bike: tNGN, 3,500 tNGN/day, no cooling-off, `0xb5268fa0…`;
   - solar: tNGN, 500 tNGN/day, 7-day cooling-off, `0x90c07f37…`.
   - Two earlier attempts were created without saving their tokens (a script quoting error); they are unaccepted and unused.
+
+---
+
+## Security review from Maris (2026-12-18 ~00:45 UTC): feature freeze, corrections first
+
+Maris approved the product direction and asked for 12 corrections before any new feature. **No new features until they are done.**
+
+### Audit of the current build against the review (before changes)
+- **pt 1: exploitable.**
+  - An invoice for k units uses `payment_hash = x_(last+k−1)`, which is itself a chain link (x_{i−1} = SHA256(x_i), the same function Fiber uses for payment hashes).
+  - Any unpaid invoice with k ≥ 2 therefore publishes a link that proves last+k−1 units paid. The verifier, the bike simulator and titlo-lock (which needs only x_N) would all accept it.
+  - A cancelled k≥2 normal invoice also leaks.
+- **pt 8: exposed.**
+  - `GET /agreements/{id}` (public) returns `receipts` and `invoices`. `GET /agreements/{id}/receipts` (public) and the MCP `titlo://agreement/{id}/receipts` resource return every receipt link.
+  - So anyone can read a buyer's receipts, and, combined with the simulator accepting raw links, could unlock a device.
+- **pt 3:** holds use the next chain hash, so their payment hash is a chain link.
+- **pt 2:**
+  - Units are credited at settlement and a link unlocks the device directly.
+  - A keysend refund after settlement (return after the window) reduces money totals, but `units_paid` (chain.last) and the buyer's link stay credited.
+- **pt 4:** titlo-lock path (a) checks x_N, all outputs → buyer lock and the fee cap. It does not check that the title Spore's identity (type) and the deposit's type and data are preserved one-to-one.
+- **pt 5:**
+  - The code already uses 9,600,000 ms = 160 min (Correction 1). `docs/product.md` and CLAUDE.md §4.1 still say 16 h.
+  - The API exposes one `holdDeadline`, without separating invoice expiry, TLC expiry, cancellation and confirmed recovery.
+- **pt 6:** after the window, the UI says the lender "refunds" days paid minus days used. Nothing guarantees that: no collateral, only a lender keysend.
+- **pt 9:** the statement and UI state thresholds (½, ⅗ for vehicles), "court order required", s.6 heads and s.84 as fact. The statute text is not in the repo (UNVERIFIED).
+- **pt 10:** one engine already serves all sectors. Only the threshold (car) and the simulator art differ.
+
+### Plan (in this order)
+1. **pt 8:**
+   - Public agreement view = terms + status + on-chain refs only.
+   - Receipts and invoices for buyer/lender only, MCP receipts resource included.
+   - Sharing stays buyer-initiated (consent).
+   - Verification in the browser (`/verify` already runs locally).
+2. **pt 1:**
+   - Domain-separated chain `x_{i−1} = SHA256("TITLO/chain/v2" ‖ x_i)`, with x_N = SHA256("TITLO/seed/v2" ‖ seed ‖ agreement_id) and anchor = SHA256("TITLO/anchor/v2" ‖ x_j ‖ salt).
+   - Normal invoices: preimage x_j, payment_hash = SHA256(x_j). That is Fiber's plain hash and not a chain link, so an unpaid invoice's hash advances nothing.
+   - Same function in core, verifier, controller and the Rust titlo-lock (new code cell).
+   - Test: the public hash of every unpaid invoice fails verification at every j.
+3. **pt 3:**
+   - All conditional (hold and cooling-off) invoices use independent random payment hashes.
+   - The chain link is delivered by the lender only after the invoice is Paid (verified settlement), via the buyer-only receipts route.
+4. **pt 2:** three separate records.
+   - **Payment receipts:** preimages or settlement proofs.
+   - **Reconciled ownership ledger:** units credited − units refunded, from which the API's progress and Protected come.
+   - **Signed device-access credentials:** lender-signed, issued only from the reconciled ledger. The controller accepts only signed credentials, not raw links.
+5. **pt 4:**
+   - titlo-lock path (a): each titlo-lock input needs a matching output to the buyer lock with the same type script (Spore identity, xUDT type) and the same data, with capacity ≥ input − fee cap.
+   - Debugger tests: output substitution (other Spore, changed xUDT amount, missing deposit, outputs to the lender), premature release (x_{N−1}, unpaid-invoice hash, wrong domain) and path (c) before the timeout.
+   - Redeploy, then a live gate.
+   - Wording: "a Spore is evidence, not a registered vehicle title".
+6. **pts 5, 6, 9, 10, 11:**
+   - Fix the 160-minute minimum everywhere, and expose invoice expiry / TLC expiry / cancelled / buyer-confirmed refund separately.
+   - Refunds after settlement are "lender-initiated, not guaranteed".
+   - Legal: statements become drafts; thresholds, tender and s.84 are labelled as requiring counsel/statute check.
+   - `docs/status.md`: an exact implemented / tested / simulated / roadmap table.
+7. **pt 7:** test the browser node, JoyID external funding and recovery separately (Maris's phone). The native three-node path is the fallback for the demo.
+8. **pt 12:** priorities: live payment e2e, secure proof, conditional cancellation, CKB verification, and AI contract analysis (needs the Fortytwo key).
+- **Breaking change:** agreements created before v2 keep the old chain and are marked legacy. All demo agreements are recreated after v2.
+
+### Security review: implementation (2026-12-18 ~00:50–02:00 UTC)
+
+**pt 1: domain-separated hashing, the same everywhere**
+- `packages/core/src/chain.ts`:
+  - x_N = SHA256("TITLO/seed/v2" ‖ seed ‖ id);
+  - x_{i−1} = SHA256("TITLO/chain/v2" ‖ x_i).
+- **Invoices:** a normal invoice uses preimage x_j and payment_hash = SHA256(x_j). That is Fiber's plain hash, so it is never a chain link.
+- **Planner (v2):** burnt slots are identified by preimage index.
+- **Anchors (`packages/ckb/src/verify.ts`):** commitment = SHA256("TITLO/anchor/v2" ‖ x_j ‖ salt).
+- **Versioning:** the agreement record carries `chain_version: 2`. The verifier, the API `/verify`, the title release and the titlo-lock v2 Rust script all use the same tagged step.
+- **Legacy:** agreements created before the review keep v1 (`chainVersion` absent) and the v1 lock.
+
+**pt 2: three separate records**
+- **Payment receipts:** `ReceiptRec`, with `paymentPreimage`.
+- **Reconciled ownership ledger:** credits are settled receipts, debits are refunds of settled units (`RefundRec.units`). `reconcile()` lives in `packages/core/src/ledger.ts`. Status reports `units_paid`, `units_refunded` and `units_credited`; Protected, the statement units and title release use the ledger.
+- **Device credentials:** `packages/ckb/src/credential.ts`, a lender-signed `titlo-access-v1` credential with a strictly increasing `seq`.
+  - Issued only after the lender node reports `Paid` and the ledger is updated, and reissued (access ends now) on a refunded return.
+  - The bike simulator now accepts **only** signed credentials (and day passes). Raw receipts no longer unlock it.
+
+**pt 3: conditional invoices use independent random hashes**
+- Every hold, cooling-off or lender-held, uses a fresh 32-byte random preimage, stored encrypted like the seed. Its hash is unrelated to the chain, so cancelling it burns no chain slot.
+- The chain link for a hold is credited (`applyCredit`) only after verified settlement, and reaches the buyer privately (`GET /receipts`, buyer-only).
+
+**pt 4: titlo-lock v2** (`contracts/titlo-lock/src/main.rs`)
+- Path (a) checks the tagged chain.
+- For each guarded input i, output i must exist, be locked by buyer_lock_hash, and keep the same type hash (Spore id / xUDT type) and the same data (Spore content / xUDT amount), with capacity ≥ input − 1 CKB. All outputs go to the buyer, plus the aggregate fee cap.
+- Paths (b) and (c) are unchanged.
+- **ckb-debugger (`packages/ckb/scripts/lock-debugger-test.ts`): 28/28 PASS**, including:
+  - premature release: x_{N−1}; plain SHA256(x_N), i.e. the final invoice's public payment hash; a v1 chain top; random x; b by lender alone or buyer alone; c with since below the timeout or 0;
+  - substitution: another Spore id, changed Spore content, deposit amount cut, deposit type stripped, outputs swapped, deposit output missing;
+  - destination: title to a thief, everything to the lender, an extra output to a thief;
+  - deposit capacity burnt.
+- Cycles: 157.5K for a 2-cell release at N=30; 1.3M at N=365; 7.2M at N=2000.
+- **Deployed on testnet:** code cell [`0x949ede12…453a`](https://testnet.explorer.nervos.org/transaction/0x949ede12d50c7e90d6843388db931e9f54a64625c252619906e4876b72cc453a), code_hash (data2) `0xf702913b59a131b7aba713b8223c6c8316398628eebad82037c6624cbaf3f827`, binary sha256 `c9cb2437…6098`.
+
+**pt 8: privacy**
+- `GET /agreements/{id}` without a buyer or lender token returns only terms, progress and on-chain refs (`view: "public"`).
+- `/receipts` and the MCP receipts resource need a token.
+- The pay page checks the buyer's receipt against x0 locally in the phone.
+
+**pts 5, 6, 9, 10, 11 (documentation)**
+- `docs/status.md`: an exact implemented / tested / simulated / roadmap table, plus the corrected claims (160-minute minimum, and the four separate expiry/cancel/recovery notions).
+- Refunds after settlement are lender-initiated and not guaranteed. The Spore is evidence, not a registered title.
+- Legal figures are unverified against the statute. The statement notes say it is not a statutory notice, and tenders are the buyer's declarations.
+- One engine serves all sectors.
+- Also updated: CLAUDE.md §4.1 (160 min), the `docs/product.md` corrections preface, and the UI wording (contract screen, return card, title card).
+
+**Tests**
+- Core vitest **52/52**: new `chain-v2.test.ts`, which checks the unpaid hash at every index and in every advance, v2 vectors, the planner, the ledger and access. The old tests are pinned to v1.
+- packages/ckb vitest **13/13**: v1/v2 anchor vectors, and credential tamper, wrong lender, wrong agreement and inconsistent flag cases.
+
+**Live: `services/api/scripts/e2e-live.ts` on beam: PASS (2026-12-18 00:54:08–00:55:52 UTC)**, agreement `0x93ffb4b8…9888` (chain v2)
+```
+PASS unpaid invoice's payment hash verifies at no index (0..N) and credits nothing payment_hash=0xfd6c430e…73a1
+PASS 3 units paid via Fiber, API status units_paid=3 buyer_preimage=0xeaf9222d…a1b3
+PASS buyer's preimage verifies against x0 as j=3; tampered index j=2 rejected
+PASS payment hash = SHA256(preimage) and is not itself a chain link
+PASS public agreement view has no receipts/invoices/refunds; receipts route needs a token
+PASS lender-signed access credential issued after settlement: 3 units credited seq=1
+PASS hold uses an independent random payment hash (verifies at no index)
+PASS new invoice blocked while hold pending (hold_pending)
+PASS hold cancelled via API -> buyer payment Failed and balance restored (InvoiceCancelled) 86395500000 -> 86395500000
+PASS cancelled random-hash hold burns no chain slot: min_units_next_invoice=1, credited still 3
+PASS received (unsettled) hold credits nothing
+PASS settled hold: 4 credited; payer preimage is random (not a link); link 4 delivered privately and verifies; new credential seq
+PASS return processed: keysend refund reached buyer refund_payment_hash=0xb055d0d3…c5d6 amount=100000000
+PASS refund larger than paid is refused (limit_exceeded)
+PASS after the 1-unit refund: ledger paid 4, refunded 1, credited 3; new signed credential ends access now
+PASS tender recorded and readable
+E2E RESULT: PASS
+```
+
+**Live title / cooling-off re-runs: BLOCKED (00:56 UTC), not failed on logic**
+- `e2e-title.ts` and `e2e-cooling.ts` stopped at `POST /accept` with a 500. The API log shows `Insufficient CKB, need 1469.0259946 extra CKB` when writing the agreement record cell.
+- The lender wallet `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwjasp9fqxhm57nccx2528632vg35cpdpqf3dvcq` has **150.97 testnet CKB** left. The titlo-lock v2 code cell (34 KB, ≈345 CKB) and tonight's title mints and funding used it.
+- These runs need a faucet top-up, which is Maris's action (faucet.nervos.org). Pending:
+  - the **live** v2 titlo-lock release (path a with x_N on chain);
+  - the cooling-off re-run with random-hash holds.
+- Deployed: `GET /agreements/0x93ffb4b8…9888` without a token returns `view: "public"`, with no receipts, invoices, refunds, tenders or buyer node key; `chainVersion: 2`.

@@ -1,5 +1,13 @@
 # Titlo — Full Product Description
 
+> **Corrections (security review, 2026-12-18).** This document is the product vision as written. Where it conflicts with `docs/status.md`, status.md is right:
+> - `final_expiry_delta` minimum is 160 minutes, not 16 hours.
+> - Refunds are automatic only for unsettled holds; refunds after settlement are lender-initiated and not guaranteed.
+> - The Spore is evidence, not a registered title.
+> - Hire-Purchase Act thresholds, s.6 statements, tender records and s.84 certification are unverified against the statute and are not legal advice.
+> - Payment hashes are not chain links (v2 domain-separated chain).
+> - Devices unlock from lender-signed credentials issued from a reconciled ledger, not from raw receipts.
+
 *As of 17 Dec 2026 · Maris* — source of truth for product details (CLAUDE.md §3). Pasted into the build session on 2026-12-17; differences from the build are logged in `docs/build-log.md` → "Product doc vs build".
 
 ---

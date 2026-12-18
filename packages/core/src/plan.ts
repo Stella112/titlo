@@ -32,27 +32,45 @@ function remaining(s: ChainState) {
   return s.n - s.last;
 }
 
+/**
+ * Burnt-slot index of a k-unit invoice. v1: payment_hash = x_{last+k-1} (hash index). v2: payment_hash = SHA256(x_{last+k}),
+ * identified by its preimage index last+k (a v2 payment hash is not a chain link).
+ */
+const slot = (s: ChainState, k: number, v: 1 | 2) => (v === 2 ? s.last + k : s.last + k - 1);
+
 /** Plan a normal (preimage-known) invoice for k units. Throws if its hash was used before. */
-export function planInvoice(s: ChainState, units: number): InvoicePlan {
+export function planInvoice(s: ChainState, units: number, v: 1 | 2 = 2): InvoicePlan {
   if (!Number.isSafeInteger(units) || units < 1) throw new CoreError("invalid_input", "units must be a positive integer", { units });
   if (units > remaining(s)) throw new CoreError("chain_exhausted", `only ${remaining(s)} units remain`, { units, remaining: remaining(s) });
-  const hashIndex = s.last + units - 1;
+  const hashIndex = slot(s, units, v);
   if (s.issued.includes(hashIndex))
-    throw new CoreError("invoice_exists", `payment hash x_${hashIndex} was already used; request at least ${minUnits(s)} units`, {
+    throw new CoreError("invoice_exists", `payment hash for slot ${hashIndex} was already used; request at least ${minUnits(s, v)} units`, {
       hashIndex,
-      minUnits: minUnits(s),
+      minUnits: minUnits(s, v),
     });
   return { units, preimageIndex: s.last + units, hashIndex };
 }
 
-/** Hold invoice for the next single unit: payment_hash = x_last, settled by revealing x_{last+1}. */
+/**
+ * v1 only (legacy): hold for the next unit with payment_hash = x_last. v2 holds use independent random payment hashes
+ * and never touch the chain (security review pt 3); the link is credited only after verified settlement (applyCredit).
+ */
 export function planHold(s: ChainState): InvoicePlan {
-  return planInvoice(s, 1);
+  return planInvoice(s, 1, 1);
+}
+
+/** v2: credit k units after a settled conditional (hold) payment. No chain hash was issued for it. */
+export function applyCredit(s: ChainState, units: number, expectedPreimageIndex: number): ChainState {
+  if (!Number.isSafeInteger(units) || units < 1) throw new CoreError("invalid_input", "units must be a positive integer", { units });
+  if (expectedPreimageIndex !== s.last + units)
+    throw new CoreError("invalid_input", `stale credit: expected link ${s.last + units}, got ${expectedPreimageIndex}`, { last: s.last, units });
+  if (s.last + units > s.n) throw new CoreError("chain_exhausted", "credit beyond N", { last: s.last, units, n: s.n });
+  return { ...s, last: s.last + units };
 }
 
 /** Smallest unit count whose hash index is still unused (e.g. 2 after a cancelled hold). */
-export function minUnits(s: ChainState): number {
-  for (let k = 1; k <= remaining(s); k++) if (!s.issued.includes(s.last + k - 1)) return k;
+export function minUnits(s: ChainState, v: 1 | 2 = 2): number {
+  for (let k = 1; k <= remaining(s); k++) if (!s.issued.includes(slot(s, k, v))) return k;
   throw new CoreError("chain_exhausted", "no units remain", { last: s.last, n: s.n });
 }
 

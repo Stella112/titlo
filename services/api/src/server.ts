@@ -88,7 +88,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
     });
     reply.status(201);
     // buyer_token is returned once, for the share link /a/<id>#k=<token>; only its hash is stored.
-    return { ...svc.publicView(a), buyer_token: a.buyerToken };
+    return { ...svc.privateView(a), buyer_token: a.buyerToken };
   });
   app.get(`${P}/agreements/:id/acceptance-message`, { preHandler: auth("public") }, async (req) => {
     const { id } = parse(schemas.idParam, req.params);
@@ -134,10 +134,15 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
   app.get(`${P}/agreements/:id`, { preHandler: auth("public") }, async (req) => {
     const { id } = parse(schemas.idParam, req.params);
     const st = svc.status(id); // throws not_found
-    return { ...svc.publicViewById(id), status: st };
+    // Buyer (link token) and lender see the full record; everyone else only terms, progress and on-chain refs.
+    const h = req.headers.authorization ?? "";
+    const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
+    const privileged = !!tok && (tok === tokens.buyer || !!audit.keyFor(tok) || svc.buyerTokenOk(id, tok));
+    return { ...(privileged ? svc.privateViewById(id) : svc.publicViewById(id)), status: st, view: privileged ? "private" : "public" };
   });
   app.get(`${P}/agreements/:id/status`, { preHandler: auth("public") }, async (req) => svc.status(parse(schemas.idParam, req.params).id));
-  app.get(`${P}/agreements/:id/receipts`, { preHandler: auth("public") }, async (req) => ({ receipts: svc.receipts(parse(schemas.idParam, req.params).id) }));
+  app.get(`${P}/agreements/:id/credential`, { preHandler: auth("buyer") }, async (req) => svc.credential(parse(schemas.idParam, req.params).id));
+  app.get(`${P}/agreements/:id/receipts`, { preHandler: auth("buyer") }, async (req) => ({ receipts: svc.receipts(parse(schemas.idParam, req.params).id) }));
 
   app.post(`${P}/agreements/:id/invoices`, { preHandler: auth("buyer") }, async (req, reply) => {
     const { id } = parse(schemas.idParam, req.params);
@@ -210,8 +215,10 @@ export function buildServer(svc: TitloService, tokens: { buyer: string }, audit:
   app.post(`${P}/verify`, { preHandler: auth("public") }, async (req) => {
     const b = parse(schemas.verify, req.body);
     const a = svc.publicViewById(b.agreement_id);
-    const valid = await verifyLink(b.link, b.j, a.x0, { n: a.n });
-    return { agreement_id: a.id, j: b.j, valid, units_proven: valid ? b.j : 0, x0: a.x0, network: "testnet" };
+    const valid = await verifyLink(b.link, b.j, a.x0, { n: a.n, version: a.chainVersion });
+    // A receipt proves a payment of j units happened; ownership progress is the reconciled ledger (refunds deducted).
+    return { agreement_id: a.id, j: b.j, valid, units_proven: valid ? b.j : 0, chain_version: a.chainVersion, x0: a.x0, network: "testnet",
+      note: "a receipt proves payment; ownership progress (after refunds) is units_credited in GET /agreements/{id}/status" };
   });
 
   return app;

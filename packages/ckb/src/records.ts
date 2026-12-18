@@ -24,6 +24,8 @@ export interface AgreementBody {
   buyer_lock_hash: string;
   asset_type: string;
   threshold: string; // "1/2" | "3/5"
+  /** 2 = domain-separated chain (security review); absent = legacy v1 plain SHA-256 chain. */
+  chain_version?: 2;
   /** Present only for token-priced agreements (absent = CKB shannons). Amounts are then UDT base units. */
   currency?: "tNGN";
   udt_type_script?: { code_hash: string; hash_type: string; args: string };

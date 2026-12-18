@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildChain, chainRoot, chainTop, CoreError, linkAt, sha256, sha256n, verifyAdvance, verifyLink, type Hex32,
+  buildChain as buildChainV, chainRoot as chainRootV, chainTop as chainTopV, CoreError, linkAt as linkAtV, sha256, sha256n,
+  verifyAdvance as verifyAdvanceV, verifyLink as verifyLinkV, type Hex32, type VerifyOptions,
 } from "../src/index";
+
+// These tests pin the LEGACY v1 chain (plain SHA-256), kept for agreements created before the security review.
+// v2 (domain-separated, the default) is tested in chain-v2.test.ts.
+const buildChain = (s: Hex32, a: Hex32, n: number) => buildChainV(s, a, n, 1);
+const chainRoot = (s: Hex32, a: Hex32, n: number) => chainRootV(s, a, n, 1);
+const chainTop = (s: Hex32, a: Hex32) => chainTopV(s, a, 1);
+const linkAt = (s: Hex32, a: Hex32, n: number, j: number) => linkAtV(s, a, n, j, 1);
+const verifyLink = (l: Hex32, j: number, x0: Hex32, o: VerifyOptions = {}) => verifyLinkV(l, j, x0, { ...o, version: 1 });
+const verifyAdvance = (nl: Hex32, nj: number, kl: Hex32, kj: number, o: VerifyOptions = {}) => verifyAdvanceV(nl, nj, kl, kj, { ...o, version: 1 });
 
 const SEED = ("0x" + "11".repeat(32)) as Hex32;
 const AID = ("0x" + "a0".repeat(32)) as Hex32;

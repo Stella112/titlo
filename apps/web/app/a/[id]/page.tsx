@@ -12,7 +12,7 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
   const [token, setToken] = useState<string | null>(null);
   const [message, setMessage] = useState("");
 
-  const load = () => api<Agreement>("GET", `/agreements/${id}`).then(setA).catch((e) => setErr(e.message));
+  const load = () => api<Agreement>("GET", `/agreements/${id}`, { token: buyerToken(id) ?? undefined }).then(setA).catch((e) => setErr(e.message));
   useEffect(() => {
     setToken(buyerToken(id));
     load();
@@ -61,13 +61,13 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
       <TitleCard id={id} />
       <div className="card">
         <h2 style={{ marginTop: 0 }}>In plain words</h2>
-        <p>You pay {money(a.unitPrice, a.currency)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, you are <b>Protected</b> (Hire-Purchase Act s.9): the item cannot be taken back without a court order. When the last instalment is paid, the title passes to you.</p>
+        <p>You pay {money(a.unitPrice, a.currency)} for each day of use. Every payment gives you a receipt that only you hold, and that anyone you share it with can check against the agreement recorded on CKB. Once you have paid {a.threshold.num}/{a.threshold.den} of the total, the app shows <b>Protected</b>: the threshold this product uses for Hire-Purchase Act s.9 (not yet confirmed against the statute; not legal advice). When the last instalment is paid, a digital title record (a Spore on CKB testnet) and your deposit move to your wallet. The Spore is evidence of completion, not a registered vehicle title.</p>
         <p className="muted">Terms summary generated from the agreement data. Not legal advice.</p>
       </div>
 
       <div className="card">
         <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${thr}%` }} /></div>
-        <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} paid · {st.units_paid}/{a.n} days {st.protected && <span className="badge ok">Protected</span>}</p>
+        <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} paid · {st.units_credited ?? st.units_paid}/{a.n} days {st.protected && <span className="badge ok">Protected</span>}</p>
       </div>
 
       {a.acceptance ? (

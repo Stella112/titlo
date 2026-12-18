@@ -100,8 +100,15 @@ const stB = await api("GET", `/agreements/${B.id}/status`);
 check("B: two held payments in the window", stB.holds_pending.length === 2 && stB.units_paid === 0, `ends ${stB.cooling_off.ends_at}`);
 const fin = await until("window end auto-settle", async () => { const s = await api("GET", `/agreements/${B.id}/status`); return s.units_paid === 3 ? s : null; }, 420_000, 5000);
 const r1 = await fiber.getPayment(g1.hash as any), r2 = await fiber.getPayment(g2.hash as any);
-const v = await api("POST", "/verify", undefined, { agreement_id: B.id, link: r2.payment_preimage, j: 3 });
-check("B: window end settles the held days in chain order; buyer gets receipts; j=3 verifies", r1.status === "Success" && r2.status === "Success" && v.valid === true && fin.holds_pending.length === 0 && !fin.cooling_off.active,
+// v2: hold preimages are random (not links); the credited link 3 comes privately from the lender after reconciliation.
+const recB = (await api("GET", `/agreements/${B.id}/receipts`, tB)).receipts as { j: number; link: string; paymentPreimage: string }[];
+const l3 = recB.find((r) => r.j === 3)!;
+const v = await api("POST", "/verify", undefined, { agreement_id: B.id, link: l3.link, j: 3 });
+const vRand = await api("POST", "/verify", undefined, { agreement_id: B.id, link: r2.payment_preimage, j: 3 });
+const credB = await api("GET", `/agreements/${B.id}/credential`, tB);
+check("B: window end settles the held days in order; credited link 3 verifies; random hold preimage does not; credential credits 3",
+  r1.status === "Success" && r2.status === "Success" && v.valid === true && vRand.valid === false && l3.paymentPreimage === r2.payment_preimage
+  && credB.credential?.units_credited === 3 && fin.holds_pending.length === 0 && !fin.cooling_off.active,
   `receipts ${r1.payment_preimage?.slice(0, 18)}… ${r2.payment_preimage?.slice(0, 18)}…`);
 const inv3 = await api("POST", `/agreements/${B.id}/invoices`, tB, { units: 1 });
 check("B: after the window, payments are normal invoices again", inv3.kind === "normal" && !inv3.cooling_off);

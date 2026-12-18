@@ -1,5 +1,6 @@
-// Simulated bike controller (CLAUDE.md §6.5). It never trusts the server: it stores (x_last, j_last) and
-// accepts a new link x_j only if hashing it (j - j_last) times gives x_last (max 2000 hashes).
+// Simulated bike controller (CLAUDE.md §6.5, revised by the security review). It stores the lender's CKB key at
+// pairing and accepts only lender-signed credentials: access credentials (from the reconciled ownership ledger) and
+// day passes (cooling-off holds, grace). Receipts are proofs of payment for the verifier, not device keys.
 export interface BikeState {
   agreementId: string; x0: string; n: number; unitsPerDay: number;
   /** Lender's CKB key (signs day passes); from the agreement. */
@@ -7,15 +8,11 @@ export interface BikeState {
   /** Lender-signed day pass currently in force (unlocks without payment until passUntil). */
   passUntil?: number; passIds?: string[];
   xLast: string; jLast: number; paidUntil: number /* ms epoch */; graceHours: number; updatedAt: number;
+  /** Last accepted access credential seq; permanent = ownership complete. */
+  credSeq?: number; permanent?: boolean;
 }
 const KEY = (id: string) => `titlo:bike:${id.toLowerCase()}`;
 const DAY = 86_400_000;
-
-async function sha(hexIn: string): Promise<string> {
-  const b = Uint8Array.from(hexIn.slice(2).match(/../g)!.map((x) => parseInt(x, 16)));
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", b));
-  return "0x" + Array.from(d, (x) => x.toString(16).padStart(2, "0")).join("");
-}
 
 export function loadBike(id: string): BikeState | null {
   const s = localStorage.getItem(KEY(id));
@@ -32,25 +29,25 @@ export function initBike(a: { id: string; x0: string; n: number; lenderPubkey: s
   return s;
 }
 
-export type Verdict = { ok: true; state: BikeState; hashes: number } | { ok: false; reason: string };
+export type Verdict = { ok: true; state: BikeState } | { ok: false; reason: string };
 
-export async function submitLink(id: string, link: string, j: number): Promise<Verdict> {
+/**
+ * Accept a lender-signed access credential (security review pt 2/3). The controller never unlocks from a raw receipt:
+ * the lender issues credentials only from the reconciled ledger after verified settlement, so a refunded or unpaid
+ * payment can never leave the device unlocked. Checked here: lender signature (key stored at pairing), agreement,
+ * strictly increasing seq (no replay of an older, more generous credential).
+ */
+export async function applyCredential(id: string, cred: import("@titlo/ckb").SignedAccessCredential): Promise<Verdict> {
   const s = loadBike(id);
   if (!s) return { ok: false, reason: "controller not initialised" };
-  if (!/^0x[0-9a-f]{64}$/i.test(link)) return { ok: false, reason: "malformed link" };
-  if (j <= s.jLast) return { ok: false, reason: `stale link (j=${j} ≤ last ${s.jLast})` };
-  if (j > s.n) return { ok: false, reason: `j=${j} beyond N=${s.n}` };
-  const steps = j - s.jLast;
-  if (steps > 2000) return { ok: false, reason: "more than 2000 hashes" };
-  let x = link.toLowerCase();
-  for (let i = 0; i < steps; i++) x = await sha(x);
-  if (x !== s.xLast.toLowerCase()) return { ok: false, reason: "link does not hash to the stored x_last — rejected" };
-  const days = steps / s.unitsPerDay;
-  const base = Math.max(Date.now(), s.paidUntil);
-  const next: BikeState = { ...s, xLast: link.toLowerCase(), jLast: j, paidUntil: base + days * DAY, updatedAt: Date.now() };
+  const { verifyCredential } = await import("@titlo/ckb");
+  const v = await verifyCredential(cred, s.lenderPubkey, s.agreementId);
+  if (!v.ok) return { ok: false, reason: v.reason ?? "invalid" };
+  if (cred.seq <= (s.credSeq ?? 0)) return { ok: false, reason: `stale credential (seq ${cred.seq} ≤ ${s.credSeq ?? 0})` };
+  const next: BikeState = { ...s, credSeq: cred.seq, jLast: cred.units_credited, paidUntil: cred.access_until, permanent: cred.permanent, updatedAt: Date.now() };
   localStorage.setItem(KEY(id), JSON.stringify(next));
   bc()?.postMessage({ type: "bike", id: id.toLowerCase() });
-  return { ok: true, state: next, hashes: steps };
+  return { ok: true, state: next };
 }
 
 /** Accept a lender-signed day pass (verified against the lender key the controller stores). */
@@ -70,7 +67,7 @@ export async function applyDayPass(id: string, pass: import("@titlo/ckb").Signed
 
 export type BikeMode = "unlocked-forever" | "unlocked" | "day-pass" | "grace" | "locked";
 export function bikeMode(s: BikeState, now = Date.now()): BikeMode {
-  if (s.jLast >= s.n) return "unlocked-forever";
+  if (s.permanent) return "unlocked-forever";
   if (now < s.paidUntil) return "unlocked";
   if (s.passUntil && now < s.passUntil) return "day-pass";
   if (s.paidUntil > 0 && now < s.paidUntil + s.graceHours * 3_600_000) return "grace";

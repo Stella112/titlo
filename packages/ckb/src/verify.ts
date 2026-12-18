@@ -5,11 +5,14 @@ import type { AgreementBody } from "./records";
 
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
 
-/** Anchor commitment = SHA256(x_j ‖ salt) (64-byte preimage). */
-export async function anchorCommitment(link: string, salt: string): Promise<Hex32> {
-  const buf = new Uint8Array(64);
-  buf.set(hexToBytes(link as Hex32), 0);
-  buf.set(hexToBytes(salt as Hex32), 32);
+const ANCHOR_TAG = new TextEncoder().encode("TITLO/anchor/v2");
+/** Anchor commitment. v2: SHA256("TITLO/anchor/v2" ‖ x_j ‖ salt); v1 (legacy): SHA256(x_j ‖ salt). */
+export async function anchorCommitment(link: string, salt: string, v: 1 | 2 = 2): Promise<Hex32> {
+  const pre = v === 2 ? ANCHOR_TAG : new Uint8Array(0);
+  const buf = new Uint8Array(pre.length + 64);
+  buf.set(pre, 0);
+  buf.set(hexToBytes(link as Hex32), pre.length);
+  buf.set(hexToBytes(salt as Hex32), pre.length + 32);
   return bytesToHex(await sha256Bytes(buf));
 }
 
@@ -29,6 +32,8 @@ export interface VerifyResult {
   x0: string; n: number; unit_price: string; deposit: string; hp_price: string; threshold: string;
   /** "CKB" (shannons) or "tNGN" (base units, 2 decimals), from the signed agreement record. */
   currency: "CKB" | "tNGN";
+  /** 1 = legacy plain SHA-256 chain, 2 = domain-separated (TITLO/chain/v2). */
+  chain_version: 1 | 2;
   j: number; receipt_valid: boolean; reason: string | null;
   units_proven: number; total_paid_proven: string; remaining: string;
   protected_by_receipt: boolean; completed: boolean;
@@ -51,6 +56,7 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
   if (!ag || ag.kind !== "agreement") throw new VerifyError("not_found", "no Titlo agreement record in that transaction");
   const rec = ag.record as unknown as AgreementBody;
   const lender = rec.lender_pubkey;
+  const version = rec.chain_version === 2 ? 2 : 1;
 
   let reason: string | null = null;
   let linkOk = false;
@@ -58,7 +64,7 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
   else if (!HEX32.test(i.link)) reason = "receipt is not a 32-byte hex value";
   else if (i.j > rec.n) reason = `j=${i.j} is beyond N=${rec.n}`;
   else {
-    try { linkOk = await verifyLink(i.link.toLowerCase() as Hex32, i.j, rec.x0 as Hex32, { n: rec.n, maxSteps: opts.maxSteps ?? 2000 }); }
+    try { linkOk = await verifyLink(i.link.toLowerCase() as Hex32, i.j, rec.x0 as Hex32, { n: rec.n, maxSteps: opts.maxSteps ?? 2000, version }); }
     catch (e) { reason = (e as Error).message; }
     if (!linkOk && !reason) reason = `hashing the receipt ${i.j} times does not give the on-chain x0`;
   }
@@ -69,7 +75,7 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
     const r = HEX32.test(an.tx) ? await readRecord(client, an.tx, lender) : null;
     const b = r?.record as unknown as { agreement_id: string; j: number; commitment: string } | undefined;
     const matches = !!r && r.kind === "anchor" && r.sigValid && b!.agreement_id === rec.agreement_id && b!.j === i.j
-      && HEX32.test(an.salt) && HEX32.test(i.link) && (await anchorCommitment(i.link.toLowerCase(), an.salt.toLowerCase())) === b!.commitment;
+      && HEX32.test(an.salt) && HEX32.test(i.link) && (await anchorCommitment(i.link.toLowerCase(), an.salt.toLowerCase(), version)) === b!.commitment;
     anchors.push({ tx: an.tx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: b?.j ?? null, block: r?.blockNumber ?? null, commitment_matches: matches });
   }
 
@@ -79,7 +85,7 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
     const b = r?.record as unknown as { agreement_id: string; j: number; x_j: string } | undefined;
     let linkValid = false;
     if (r && r.kind === "protected" && r.sigValid && b!.agreement_id === rec.agreement_id) {
-      try { linkValid = await verifyLink(b!.x_j as Hex32, b!.j, rec.x0 as Hex32, { n: rec.n }); } catch { linkValid = false; }
+      try { linkValid = await verifyLink(b!.x_j as Hex32, b!.j, rec.x0 as Hex32, { n: rec.n, version }); } catch { linkValid = false; }
     }
     prot = { tx: i.protectedTx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: b?.j ?? null, block: r?.blockNumber ?? null, link_valid: linkValid };
   }
@@ -92,7 +98,7 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
     source: "ckb-testnet", agreement_tx: i.agreementTx, agreement_block: ag.blockNumber, agreement_status: ag.status, explorer: EXPLORER + i.agreementTx,
     agreement_id: rec.agreement_id, asset_type: rec.asset_type, lender_pubkey: lender, lender_sig_valid: ag.sigValid,
     buyer_lock_hash: rec.buyer_lock_hash, buyer_accepted: !!rec.buyer_acceptance,
-    x0: rec.x0, n: rec.n, unit_price: rec.unit_price, deposit: rec.deposit, hp_price: rec.hp_price, threshold: rec.threshold, currency: rec.currency === "tNGN" ? "tNGN" : "CKB",
+    chain_version: version, x0: rec.x0, n: rec.n, unit_price: rec.unit_price, deposit: rec.deposit, hp_price: rec.hp_price, threshold: rec.threshold, currency: rec.currency === "tNGN" ? "tNGN" : "CKB",
     j: i.j, receipt_valid: receiptValid, reason: receiptValid ? null : reason,
     units_proven: units, total_paid_proven: paid.toString(), remaining: (hp > paid ? hp - paid : 0n).toString(),
     protected_by_receipt: receiptValid && paid * den >= hp * num, completed: receiptValid && i.j === rec.n,

@@ -174,7 +174,7 @@ export function buildServer(defaultToken?: string): McpServer {
     s.registerResource(name, new ResourceTemplate(`titlo://agreement/{id}${suffix}`, { list: undefined }), { description, mimeType: "application/json" },
       async (uri, vars, extra) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await api("GET", path(String(vars.id)), (extra as { authInfo?: { token: string } }).authInfo?.token ?? defaultToken), null, 2) }] }));
   res("agreement", "", (id) => `/agreements/${id}`, "Agreement terms and status");
-  res("agreement-receipts", "/receipts", (id) => `/agreements/${id}/receipts`, "All receipts (hash-chain links) with anchors");
+  res("agreement-receipts", "/receipts", (id) => `/agreements/${id}/receipts`, "Payment receipts and credited hash-chain links (private: needs the buyer's or lender's token; review pt 8)");
   res("agreement-statement", "/statement", (id) => `/agreements/${id}/statement`, "Hire-Purchase Act statement (s.6 / s.9); needs the buyer's or lender's token");
 
   // ---------- prompts ----------

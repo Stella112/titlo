@@ -4,7 +4,7 @@ import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
 import { hex, isReady, startBrowserNode, type FiberNode, type UdtScript } from "@/lib/fiber";
-import { applyDayPass, bikeMode, initBike, loadBike, submitLink, type BikeState } from "@/lib/bike";
+import { applyCredential, applyDayPass, bikeMode, initBike, loadBike, type BikeState } from "@/lib/bike";
 
 const CHANNEL_FUNDING = 500n * CKB; // from the 600 testnet CKB starter funds; rest covers fees
 const MAX_FEE = CKB / 10n;
@@ -35,7 +35,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const watchdog = useRef<ReturnType<typeof setInterval> | null>(null);
   const log = (s: string) => setLogs((l) => [...l.slice(-60), `${new Date().toISOString().slice(11, 19)} ${s}`]);
 
-  const reload = async () => { const x = await api<Agreement>("GET", `/agreements/${id}`); setA(x); return x; };
+  const reload = async () => { const x = await api<Agreement>("GET", `/agreements/${id}`, { token: buyerToken(id) ?? undefined }); setA(x); return x; };
   useEffect(() => {
     setToken(buyerToken(id));
     reload().then((x) => setBike(initBike({ id: x.id, x0: x.x0, n: x.n, lenderPubkey: x.lenderCkbPubkey }))).catch((e) => setErr(e.message));
@@ -58,9 +58,12 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         try {
           const p = await n.invokeCommand("get_payment", [{ payment_hash: h.paymentHash }]);
           if (p.status === "Success" && p.payment_preimage) {
-            const v = await submitLink(id, p.payment_preimage, h.j);
-            log(`held payment settled → receipt j=${h.j}; bike ${v.ok ? "verified it" : "rejected: " + v.reason}`);
-            setPaid((x) => [{ j: h.j, link: p.payment_preimage, paymentHash: h.paymentHash, units: h.units, amount: h.amount, at: new Date().toISOString(), bike: v.ok ? "unlocked" : v.reason }, ...x]);
+            // Held payment settled. Its preimage is an independent random value (not a chain link); the ownership
+            // link and the access credential come from the lender after it reconciles the settlement.
+            const v = await credentialFor(h.j);
+            const link = await linkFor(h.paymentHash);
+            log(`held payment settled → link ${h.j} credited; bike ${v.ok ? "accepted the new credential" : "rejected: " + v.reason}`);
+            setPaid((x) => [{ j: h.j, link: link ?? "", paymentHash: h.paymentHash, units: h.units, amount: h.amount, at: new Date().toISOString(), bike: v.ok ? "unlocked" : v.reason }, ...x]);
             setHeld((x) => x.filter((y) => y.paymentHash !== h.paymentHash));
             setBike(loadBike(id));
           } else if (p.status === "Failed") {
@@ -218,17 +221,14 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       if (p.status !== "Success") throw new Error(`payment ${p.status}${p.failed_error ? ": " + p.failed_error : ""}`);
       let link: string | undefined = p.payment_preimage;
       log(`payment Success ${String(s.payment_hash).slice(0, 18)}… preimage ${link ? "received from own node" : "missing in get_payment"}`);
-      if (!link) {
-        // fallback: lender-published receipt (logged; the buyer's own node should return the preimage)
-        for (let i = 0; i < 10 && !link; i++) {
-          const r = await api<{ receipts: Receipt[] }>("GET", `/agreements/${id}/receipts`);
-          link = r.receipts.find((x) => x.paymentHash === s.payment_hash)?.link;
-          if (!link) await new Promise((r) => setTimeout(r, 1500));
-        }
-      }
+      if (!link) link = await linkFor(s.payment_hash);
       if (!link) throw new Error("no receipt preimage");
-      const v = await submitLink(id, link, inv.link_index);
-      log(v.ok ? `bike controller verified link j=${inv.link_index} (${v.hashes} hashes) → unlocked` : `bike controller rejected: ${v.reason}`);
+      // Local check of the receipt against the agreement's x0 (nothing sent anywhere).
+      const { verifyLink } = await import("@titlo/core");
+      const okLocal = await verifyLink(link as `0x${string}`, inv.link_index, a!.x0 as `0x${string}`, { n: a!.n, version: a!.chainVersion ?? 1 });
+      log(`receipt checked on this phone against x0: ${okLocal ? "valid" : "INVALID"}`);
+      const v = await credentialFor(inv.link_index);
+      log(v.ok ? `bike controller accepted the lender-signed access credential → unlocked` : `bike controller rejected: ${v.reason}`);
       setBike(loadBike(id));
       setPaid((x) => [{ j: inv!.link_index, link: link!, paymentHash: s.payment_hash, units: inv!.units, amount: inv.amount, at: new Date().toISOString(), bike: v.ok ? "unlocked" : v.reason }, ...x]);
       await reload();
@@ -247,6 +247,26 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     } catch (e) { setErr((e as Error).message); }
     setBusy("");
   }
+  /** Buyer-only: the chain link credited for a payment (from the lender, after reconciliation). */
+  async function linkFor(paymentHash: string): Promise<string | undefined> {
+    for (let i = 0; i < 10; i++) {
+      const r = await api<{ receipts: Receipt[] }>("GET", `/agreements/${id}/receipts`, { token: token! });
+      const l = r.receipts.find((x) => x.paymentHash === paymentHash)?.link;
+      if (l) return l;
+      await new Promise((res) => setTimeout(res, 1500));
+    }
+    return undefined;
+  }
+  /** Fetch the newest access credential once the ledger credits link j, and hand it to the bike controller. */
+  async function credentialFor(j: number) {
+    for (let i = 0; i < 20; i++) {
+      const c = await api<{ credential: import("@titlo/ckb").SignedAccessCredential | null; units_credited: number }>("GET", `/agreements/${id}/credential`, { token: token! });
+      if (c.credential && c.units_credited >= j) { const v = await applyCredential(id, c.credential); setBike(loadBike(id)); return v; }
+      await new Promise((res) => setTimeout(res, 1500));
+    }
+    return { ok: false as const, reason: "no credential issued yet" };
+  }
+
   async function returnProduct() {
     if (!confirm("Return the product as faulty? This ends the agreement.")) return;
     setErr(""); setBusy("Returning the product…");
@@ -294,7 +314,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       <h1>{a.assetDescription}</h1>
       <div className="card">
         <div className="bar"><i style={{ width: `${pct}%` }} /><b style={{ left: `${(a.threshold.num / a.threshold.den) * 100}%` }} /></div>
-        <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} · {st.units_paid}/{a.n} days paid {st.protected && <span className="badge ok">Protected</span>}</p>
+        <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} · {st.units_credited ?? st.units_paid}/{a.n} days credited {st.protected && <span className="badge ok">Protected</span>}</p>
       </div>
 
       <div className="card">
@@ -346,7 +366,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Faulty product?</h2>
           {!st.returned_at
-            ? <><p className="muted">{st.cooling_off?.active ? "You are in the cooling-off window: returning cancels every held payment and all of it comes back." : "After the cooling-off window: the lender refunds the days you paid minus the days you used, by Fiber keysend."} Your deposit is then released to your wallet with your JoyID signature.</p>
+            ? <><p className="muted">{st.cooling_off?.active ? "You are in the cooling-off window: your payments are only held, so returning cancels them and your node gets the money back." : "After the cooling-off window your payments are settled: a refund (days paid minus days used) is a payment the lender's node sends. It is not guaranteed."} Your deposit is then released to your wallet with your JoyID signature.</p>
                 <button className="secondary" disabled={!!busy} onClick={returnProduct}>Return product</button></>
             : st.deposit_returned_tx
               ? <p className="muted">Returned {new Date(st.returned_at).toLocaleString()}. Deposit released: <a className="mono" href={EXPLORER_TX + st.deposit_returned_tx} target="_blank" rel="noreferrer">{st.deposit_returned_tx.slice(0, 18)}…</a></p>

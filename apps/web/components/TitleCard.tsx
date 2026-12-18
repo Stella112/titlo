@@ -18,7 +18,7 @@ export function TitleCard({ id }: { id: string }) {
   return (
     <div className="card">
       <h2 style={{ marginTop: 0 }}>Title &amp; deposit <span className="badge testnet">CKB testnet</span></h2>
-      {!t ? <p className="muted">The title (a Spore) and deposit are locked on CKB after you accept the agreement.</p> : (
+      {!t ? <p className="muted">The title record (a Spore: digital evidence of completion, not a registered vehicle title) and the deposit are locked on CKB after you accept the agreement.</p> : (
         <>
           <p className="big">{t.held_by === "buyer" ? <span className="badge ok">Released to you</span> : <span className="badge">Locked until the last instalment</span>}</p>
           <div className="row"><span>Title Spore</span><span className="mono">{t.spore_id.slice(0, 12)}…</span></div>

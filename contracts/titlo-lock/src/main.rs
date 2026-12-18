@@ -3,9 +3,13 @@
 //! args (112 bytes) = x0[32] | n: u64 LE | buyer_lock_hash[32] | lender_lock_hash[32] | timeout_since: u64 LE
 //!
 //! Unlock paths, chosen by WitnessArgs.lock of the first input in this script group:
-//!   0x00 ‖ x[32]  (a) final receipt: SHA256^n(x) == x0, and EVERY output is locked by buyer_lock_hash
-//!                     (anyone may submit it; the cells can only go to the buyer), and total output capacity
-//!                     >= this group's input capacity - 1 CKB (fee cap).
+//!   0x00 ‖ x[32]  (a) final receipt: H^n(x) == x0 with the domain-separated chain step
+//!                     H(x) = SHA256("TITLO/chain/v2" ‖ x) (v2; a plain SHA-256 value, e.g. a Fiber payment hash,
+//!                     is never a chain link). Then, for EVERY input of this group at tx index i, output i must
+//!                     exist, be locked by buyer_lock_hash, carry the same type script (Spore id / xUDT type =
+//!                     title identity and deposit asset) and the same data (Spore content / xUDT amount), and keep
+//!                     >= input capacity - 1 CKB. Every output is locked by buyer_lock_hash, and total output
+//!                     capacity >= group input capacity - 1 CKB (fee cap). Anyone may submit it.
 //!   0x01 / empty  (b) co-sign: the tx also spends an input locked by lender_lock_hash AND one locked by
 //!                     buyer_lock_hash (those locks verify their own signatures).
 //!   0x02          (c) lender reclaim after timeout: an input locked by lender_lock_hash, timeout_since != 0,
@@ -17,7 +21,7 @@ use ckb_std::{
     ckb_constants::Source,
     default_alloc, entry,
     error::SysError,
-    high_level::{load_cell_capacity, load_cell_lock_hash, load_input_since, load_script, load_witness_args, QueryIter},
+    high_level::{load_cell_capacity, load_cell_data, load_cell_lock_hash, load_cell_type_hash, load_input_since, load_script, load_script_hash, load_witness_args, QueryIter},
     since::Since,
 };
 use core::cmp::Ordering;
@@ -32,6 +36,8 @@ const MAX_N: u64 = 20_000;
 /// Path (a) fee cap: outputs (all to the buyer) must keep >= group input capacity - MAX_FEE.
 /// x_N is seen by Fiber routing nodes on settlement; this stops anyone burning the deposit as fee.
 const MAX_FEE: u64 = 100_000_000; // 1 CKB
+/// Domain tag of the Titlo v2 hash chain (must match packages/core CHAIN_TAG).
+const CHAIN_TAG: &[u8] = b"TITLO/chain/v2";
 
 #[repr(i8)]
 enum Error {
@@ -44,6 +50,9 @@ enum Error {
     NoTimeout = 16,
     Syscall = 17,
     FeeTooHigh = 18,
+    OutputMissing = 19,
+    TypeChanged = 20,
+    DataChanged = 21,
 }
 
 impl From<SysError> for Error {
@@ -90,10 +99,26 @@ fn run() -> Result<(), Error> {
             let mut cur: [u8; 32] = [0; 32];
             cur.copy_from_slice(&l[1..33]);
             for _ in 0..n {
-                let d = Sha256::digest(cur);
-                cur.copy_from_slice(&d);
+                let mut h = Sha256::new();
+                h.update(CHAIN_TAG);
+                h.update(cur);
+                cur.copy_from_slice(&h.finalize());
             }
             if cur[..] != x0[..] { return Err(Error::ChainMismatch); }
+            // Each guarded cell (title Spore, deposit) must reappear at the same index, unchanged except its lock.
+            let me = load_script_hash()?;
+            for (i, lh) in QueryIter::new(load_cell_lock_hash, Source::Input).enumerate() {
+                if lh != me { continue; }
+                let out_lock = match load_cell_lock_hash(i, Source::Output) {
+                    Ok(h) => h,
+                    Err(SysError::IndexOutOfBound) => return Err(Error::OutputMissing),
+                    Err(e) => return Err(e.into()),
+                };
+                if out_lock[..] != buyer[..] { return Err(Error::OutputNotBuyer); }
+                if load_cell_type_hash(i, Source::Input)? != load_cell_type_hash(i, Source::Output)? { return Err(Error::TypeChanged); }
+                if load_cell_data(i, Source::Input)? != load_cell_data(i, Source::Output)? { return Err(Error::DataChanged); }
+                if load_cell_capacity(i, Source::Output)?.saturating_add(MAX_FEE) < load_cell_capacity(i, Source::Input)? { return Err(Error::FeeTooHigh); }
+            }
             if QueryIter::new(load_cell_lock_hash, Source::Output).any(|h| h[..] != buyer[..]) {
                 return Err(Error::OutputNotBuyer);
             }

@@ -52,7 +52,7 @@ export function buyerToken(id: string): string | null {
 
 export interface Agreement {
   id: string; assetType: string; assetDescription: string; n: number; unitPrice: string; cashPrice: string; hpPrice: string;
-  deposit: string; threshold: { num: number; den: number }; x0: string; lenderPubkey: string; lenderCkbPubkey: string;
+  deposit: string; threshold: { num: number; den: number }; x0: string; lenderPubkey: string; lenderCkbPubkey: string; chainVersion?: 1 | 2;
   buyerPubkey: string; buyerAddress?: string; acceptance?: { address: string; at: string }; chain: { n: number; last: number };
   onchain: { agreementTx?: string; protectedTx?: string };
   /** Absent = CKB. "tNGN" = priced in tNGN (testnet) base units. */
@@ -60,7 +60,7 @@ export interface Agreement {
   status: Status;
 }
 export interface Status {
-  units_paid: number; units_total: number; total_paid: string; hp_price: string; remaining: string; threshold: string;
+  units_paid: number; units_refunded?: number; units_credited?: number; chain_version?: 1 | 2; units_total: number; total_paid: string; hp_price: string; remaining: string; threshold: string;
   protected: boolean; min_units_next_invoice: number | null; completed: boolean; deposit: string; instalments_paid: string; refunded: string;
   onchain: { agreement_tx: string | null; protected_tx: string | null };
   holds_pending?: { day: number; payment_hash: string; deadline?: string }[];

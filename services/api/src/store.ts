@@ -25,10 +25,16 @@ export interface InvoiceRec {
   dayPass?: unknown;
   closedAt?: string;
   closeReason?: string;
+  /** v2 hold: independent random preimage (encrypted like the seed); its hash is not a chain link. */
+  holdPreimageEnc?: string;
 }
 
-export interface ReceiptRec { j: number; link: Hex32; paymentHash: Hex32; units: number; amount: string; paidAt: string }
-export interface RefundRec { kind: "hold_cancel" | "keysend" | "rebate"; paymentHash: Hex32; amount: string; reason: string; status: string; at: string; customRecords?: Record<string, string> }
+/** Payment receipt: proof that a payment settled. `paymentPreimage` is the Fiber preimage (x_j for normal invoices, an
+ * independent random value for holds); `link` is the chain link x_j credited for it (private, buyer/lender only). */
+export interface ReceiptRec { j: number; link: Hex32; paymentHash: Hex32; paymentPreimage?: Hex32; units: number; amount: string; paidAt: string }
+export interface RefundRec { kind: "hold_cancel" | "keysend" | "rebate"; paymentHash: Hex32; amount: string; reason: string; status: string; at: string; customRecords?: Record<string, string>;
+  /** Units of settled payments refunded (debited from the ownership ledger). Absent for rebates and hold releases. */
+  units?: number }
 export interface ReturnRec { id: string; reason: string; requestedAt: string; holdsCancelled: Hex32[]; refundPaymentHash?: Hex32; refundAmount: string; status: string; txHash?: string }
 export interface TenderRec { id: string; amount: string; method: string; note?: string; at: string; recordHash: Hex32; txHash?: string }
 export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: string; at: string }
@@ -75,6 +81,10 @@ export interface AgreementRec {
   currency?: "tNGN";
   /** Cooling-off window in days from acceptance (default 7, max 7: below Fiber's 14-day hold limit). */
   coolingOffDays?: number;
+  /** 1 = legacy plain SHA-256 chain (pre security review); 2 = domain-separated chain (TITLO/chain/v2). */
+  chainVersion?: 1 | 2;
+  /** Latest lender-signed device-access credential, issued from the reconciled ledger. */
+  access?: { seq: number; until: number; credential: import("@titlo/ckb").SignedAccessCredential };
   /** Set when the buyer returns the product: no further invoices. */
   returnedAt?: string;
 }

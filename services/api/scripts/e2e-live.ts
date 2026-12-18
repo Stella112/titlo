@@ -4,7 +4,8 @@
  * Env: API_URL, API_BEARER_LENDER, API_BEARER_BUYER, BUYER_RPC_URL.
  */
 import { FiberClient, channelStateName } from "@titlo/fiber";
-import { ccc } from "@titlo/ckb";
+import { ccc, verifyCredential } from "@titlo/ckb";
+import { sha256, verifyLink, type Hex32 } from "@titlo/core";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1";
 const L = process.env.API_BEARER_LENDER!;
@@ -59,7 +60,14 @@ const ag = await api("POST", "/agreements", L, {
   unit_price: String(CKB), cash_price: String(10n * CKB), hp_price: String(12n * CKB), deposit: String(2n * CKB),
   buyer_pubkey: me.pubkey, buyer_lock_hash: buyerLockHash,
 });
-check("agreement created, seed not exposed", !!ag.id && !("seedEnc" in ag), `id=${ag.id} x0=${ag.x0}`);
+check("agreement created, seed not exposed, chain v2", !!ag.id && !("seedEnc" in ag) && ag.chainVersion === 2, `id=${ag.id} x0=${ag.x0}`);
+
+// Review pt 1: an UNPAID invoice's public payment hash must not prove or advance anything.
+const unpaid = await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 2 });
+let leaks = 0;
+for (let j = 0; j <= 10; j++) { const r = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: unpaid.payment_hash, j }); if (r.valid) leaks++; }
+const stU = await api("GET", `/agreements/${ag.id}/status`);
+check("unpaid invoice's payment hash verifies at no index (0..N) and credits nothing", leaks === 0 && stU.units_credited === 0, `payment_hash=${unpaid.payment_hash}`);
 
 // 2. pay 3 units
 const inv3 = await api("POST", `/agreements/${ag.id}/invoices`, B, { units: 3 });
@@ -71,11 +79,23 @@ check("3 units paid via Fiber, API status units_paid=3", st3.units_paid === 3, `
 const v = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 3 });
 const vBad = await api("POST", "/verify", undefined, { agreement_id: ag.id, link: done3.payment_preimage, j: 2 });
 check("buyer's preimage verifies against x0 as j=3; tampered index j=2 rejected", v.valid === true && vBad.valid === false);
+check("payment hash = SHA256(preimage) and is not itself a chain link", (await sha256(done3.payment_preimage as Hex32)) === inv3.payment_hash.toLowerCase()
+  && !(await verifyLink(inv3.payment_hash as Hex32, 2, ag.x0 as Hex32, { version: 2 })));
+// Review pt 2/8: receipts are private, the device credential comes from the reconciled ledger.
+const pub = await api("GET", `/agreements/${ag.id}`);
+let recDenied = ""; try { await api("GET", `/agreements/${ag.id}/receipts`); } catch (e) { recDenied = (e as Error).message; }
+check("public agreement view has no receipts/invoices/refunds; receipts route needs a token", pub.view === "public" && !("receipts" in pub) && !("invoices" in pub) && !("refunds" in pub) && /401|not_authorised|unauthor/i.test(recDenied), recDenied.slice(0, 60));
+const cr3 = await api("GET", `/agreements/${ag.id}/credential`, B);
+const cv3 = await verifyCredential(cr3.credential, ag.lenderCkbPubkey, ag.id);
+check("lender-signed access credential issued after settlement: 3 units credited", cv3.ok && cr3.credential.units_credited === 3 && cr3.credential.access_until > Date.now() + 2.9 * 86_400_000, `seq=${cr3.credential.seq}`);
 
 // 3. hold -> lender cancels -> buyer refunded automatically
 const before = await buyerBalance(hubPubkey);
 const hold = await api("POST", `/agreements/${ag.id}/invoices`, B, { kind: "hold", hold_seconds: 3600 });
 log(`hold day=${hold.link_index} payment_hash=${hold.payment_hash} deadline=${hold.hold_deadline}`);
+let holdLeak = 0;
+for (let j = 0; j <= 10; j++) if ((await api("POST", "/verify", undefined, { agreement_id: ag.id, link: hold.payment_hash, j })).valid) holdLeak++;
+check("hold uses an independent random payment hash (verifies at no index)", holdLeak === 0);
 const ph = await pay(hold.invoice);
 await until("hold received", async () => { const s = await api("GET", `/agreements/${ag.id}/status`); return s.holds_pending.length === 1 ? s : null; });
 let blocked = "";
@@ -88,7 +108,23 @@ const st4 = await api("GET", `/agreements/${ag.id}/status`);
 check("hold cancelled via API -> buyer payment Failed and balance restored",
   c.state === "Cancelled" && failed.status === "Failed" && after.local === before.local,
   `(${failed.failed_error}) buyer local before=${before.local} after=${after.local}`);
-check("burnt hash forces min_units_next_invoice=2", st4.min_units_next_invoice === 2 && st4.units_paid === 3);
+check("cancelled random-hash hold burns no chain slot: min_units_next_invoice=1, credited still 3", st4.min_units_next_invoice === 1 && st4.units_credited === 3);
+
+// Review pt 3: hold -> settle -> credited only after verified settlement; payer's preimage is random, not the link.
+const hold2 = await api("POST", `/agreements/${ag.id}/invoices`, B, { kind: "hold", hold_seconds: 3600 });
+const ph2 = await pay(hold2.invoice);
+await until("hold 2 received", async () => { const s = await api("GET", `/agreements/${ag.id}/status`); return s.holds_pending.length === 1 ? s : null; });
+const stH = await api("GET", `/agreements/${ag.id}/status`);
+check("received (unsettled) hold credits nothing", stH.units_credited === 3);
+await api("POST", `/agreements/${ag.id}/holds/${hold2.link_index}/settle`, L);
+const done2 = await until("hold 2 settled for buyer", async () => { const p = await buyer.getPayment(ph2.payment_hash); return p.status === "Success" ? p : null; });
+const st5 = await api("GET", `/agreements/${ag.id}/status`);
+const rc = (await api("GET", `/agreements/${ag.id}/receipts`, B)).receipts.find((r: { paymentHash: string }) => r.paymentHash === hold2.payment_hash);
+const cr4 = await api("GET", `/agreements/${ag.id}/credential`, B);
+check("settled hold: 4 credited; payer preimage is random (not a link); link 4 delivered privately and verifies; new credential seq",
+  st5.units_credited === 4 && rc && rc.paymentPreimage === done2.payment_preimage && rc.link !== done2.payment_preimage
+  && (await verifyLink(rc.link, 4, ag.x0, { version: 2 })) && !(await verifyLink(done2.payment_preimage as Hex32, 4, ag.x0 as Hex32, { version: 2 }))
+  && cr4.credential.seq > cr3.credential.seq && cr4.credential.units_credited === 4);
 
 // 4. faulty-product return refunds 1 unit by keysend lender -> buyer
 const b0 = (await buyerBalance(hubPubkey)).local;
@@ -99,10 +135,17 @@ check("return processed: keysend refund reached buyer", ret.status === "refunded
 let over = "";
 try { await api("POST", `/agreements/${ag.id}/returns`, B, { reason: "faulty_product", refund_units: 9 }); } catch (e) { over = (e as Error).message; }
 check("refund larger than paid is refused (limit_exceeded)", over.includes("limit_exceeded"));
+// Review pt 2: a settled payment that is refunded must not stay credited.
+const st6 = await api("GET", `/agreements/${ag.id}/status`);
+const cr5 = await api("GET", `/agreements/${ag.id}/credential`, B);
+const cv5 = await verifyCredential(cr5.credential, ag.lenderCkbPubkey, ag.id);
+check("after the 1-unit refund: ledger paid 4, refunded 1, credited 3; new signed credential ends access now",
+  st6.units_paid === 4 && st6.units_refunded === 1 && st6.units_credited === 3 && cv5.ok && cr5.credential.units_credited === 3
+  && cr5.credential.seq > cr4.credential.seq && cr5.credential.access_until <= Date.now() && !cr5.credential.permanent);
 
 // 5. tender recorded
 const tender = await api("POST", `/agreements/${ag.id}/tender`, B, { amount: String(CKB), method: "cash", note: "Lender agent refused cash instalment at shop (test)" });
-const full = await api("GET", `/agreements/${ag.id}`);
+const full = await api("GET", `/agreements/${ag.id}`, B);
 check("tender recorded and readable", full.tenders.length === 1 && full.tenders[0].recordHash === tender.recordHash, `tender_id=${tender.id} record_hash=${tender.recordHash}`);
 
 const fin = await api("GET", `/agreements/${ag.id}/status`);

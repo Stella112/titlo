@@ -1,13 +1,12 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { api, type Agreement } from "@/lib/api";
-import { applyDayPass, bc, bikeMode, initBike, loadBike, submitLink, type BikeState } from "@/lib/bike";
+import { applyCredential, applyDayPass, bc, bikeMode, initBike, loadBike, type BikeState } from "@/lib/bike";
 
 export default function BikeSim({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [s, setS] = useState<BikeState | null>(null);
-  const [link, setLink] = useState("");
-  const [j, setJ] = useState("");
+  const [credText, setCredText] = useState("");
   const [msg, setMsg] = useState("");
   const [passText, setPassText] = useState("");
   useEffect(() => {
@@ -18,8 +17,9 @@ export default function BikeSim({ params }: { params: Promise<{ id: string }> })
     return () => { ch?.removeEventListener("message", on); clearInterval(t); };
   }, [id]);
   async function enter() {
-    const v = await submitLink(id, link.trim(), Number(j));
-    setMsg(v.ok ? `Accepted: verified with ${v.hashes} SHA-256 hashes` : `Rejected: ${v.reason}`);
+    let c; try { c = JSON.parse(credText); } catch { setMsg("Rejected: credential is not valid JSON"); return; }
+    const v = await applyCredential(id, c);
+    setMsg(v.ok ? "Accepted: lender-signed access credential verified" : `Rejected: ${v.reason}`);
     setS(loadBike(id));
   }
   async function enterPass() {
@@ -36,13 +36,12 @@ export default function BikeSim({ params }: { params: Promise<{ id: string }> })
       <div className="card" style={{ textAlign: "center" }}>
         <div className="bike">🏍️</div>
         <p className="big">{mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : "Locked"}</p>
-        {s && <p className="muted">Last verified link j={s.jLast} of {s.n}{s.paidUntil > 0 ? ` · paid until ${new Date(s.paidUntil).toLocaleString()}` : ""}</p>}
+        {s && <p className="muted">Credited {s.jLast} of {s.n} days{s.paidUntil > 0 ? ` · access until ${new Date(s.paidUntil).toLocaleString()}` : ""}</p>}
       </div>
       <div className="card">
-        <p className="muted">The controller stores only the last verified link. A new receipt is accepted only if hashing it down reaches that link (≤ 2000 hashes). No server is trusted.</p>
-        <input placeholder="Receipt link 0x…" value={link} onChange={(e) => setLink(e.target.value)} />
-        <input placeholder="Link index j" inputMode="numeric" value={j} onChange={(e) => setJ(e.target.value)} />
-        <button onClick={enter} disabled={!link || !j}>Enter receipt</button>
+        <p className="muted">The controller unlocks only for an access credential signed by the lender key stored at pairing. The lender issues one only after a payment has settled and been reconciled (refunds deducted). A raw receipt proves a payment to the verifier but does not unlock the device.</p>
+        <input placeholder='Access credential JSON {"v":"titlo-access-v1",…}' value={credText} onChange={(e) => setCredText(e.target.value)} />
+        <button onClick={enter} disabled={!credText}>Enter credential</button>
         {msg && <p className={msg.startsWith("Accepted") ? "badge ok" : "badge bad"}>{msg}</p>}
       </div>
       <div className="card">
@@ -50,7 +49,6 @@ export default function BikeSim({ params }: { params: Promise<{ id: string }> })
         <input placeholder='Day pass JSON {"agreement_id":…,"lender_sig":…}' value={passText} onChange={(e) => setPassText(e.target.value)} />
         <button className="secondary" onClick={enterPass} disabled={!passText}>Enter day pass</button>
       </div>
-      {s && <p className="muted mono">x_last {s.xLast}</p>}
       {s?.passUntil ? <p className="muted">Day pass until {new Date(s.passUntil).toLocaleString()}</p> : null}
     </main>
   );
