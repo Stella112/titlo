@@ -58,8 +58,8 @@ export default function Home() {
       </section>
 
       <section className="numbers">
-        <p className="tag">Measured on testnet, 18 December 2026</p><h2>An instalment in two seconds</h2>
-        <div><p><b>2.0 s</b>to pay one instalment through two public Fiber relays</p><p><b>0.4 s</b>for a cancelled payment to be confirmed back</p><p><b>16</b>tools an AI assistant can use, none of which can pay for a buyer</p></div>
+        <p className="tag">Measured on testnet, 18 December 2026</p><h2>Real payments, real numbers</h2>
+        <div><p><b>2.0 s</b>to send one instalment through two public Fiber relays, server to server</p><p><b>0.4 s</b>for a cancelled payment to be confirmed back</p><p><b>7.6 s</b>from tapping Pay to a credited day, in a browser</p></div>
         <p className="faint">Single test runs, not an average or a promise.</p>
       </section>
 

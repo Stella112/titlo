@@ -1240,3 +1240,11 @@ All three Fiber nodes run on one server, so these times leave out real network d
 ## New look (18 Dec 2026)
 
 Home page, header, footer and shared styles redesigned. The layout style takes after zinc.com; the logo, colours, wording and drawings are Titlo's own. Geist fonts are downloaded at build time and served from our own address, so the payment page stays isolated (`crossOriginIsolated` true, fonts loaded). Checked at 375 and 1280 px against the local test API.
+
+**First phone practice run, agreement `0x7b1f899c…` (20:18 to 20:22 UTC): no day paid.** The starter money arrived, but the channel did not open.
+- First try: the funding request never completed, and a batch of the phone's requests arrived together at 20:21:46. A dropped connection is the likely cause, not proven.
+- Second try: the hub got the channel request at 20:21:51, the browser went to the lender page at 20:22:04, and the hub gave up after five minutes. The node lives in the payment page, so leaving it stopped the channel. The 600 CKB and the tNGN are still in that node.
+- Fixed: the payment page warns before you leave during any step, keeps the screen on where the browser allows it, and says to stay for 2 to 3 minutes and that the button can be pressed again.
+
+**Browser run on the new design, 20:35 to 20:38 UTC** (local web app, live API and hub, empty browser storage, test key in place of JoyID), agreement `0x172887c1…`: leaving is blocked while busy and free afterwards; channel ready 2 min 19 s after the tap, funding tx `0xd0254f31fd59ad573e83c01c89923b9ba148f74b3dbaa19494ceb834dc1a93ba`; one day paid and credited 7.6 s after the tap; bike unlocked.
+- Known limit: if a browser loses its saved node key but keeps the node's database, the page shows the old channel as ready although it cannot pay. Seen only in a test browser after a manual clean-up.

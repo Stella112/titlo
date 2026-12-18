@@ -69,6 +69,15 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     const t = setInterval(() => setBike(loadBike(id)), 5000), g = setInterval(() => checkGrace().catch(() => undefined), 10_000);
     return () => { clearInterval(t); clearInterval(g); };
   }, [id]);
+  // The node lives in this page: leaving mid-step stops a channel opening or a payment halfway. Warn, and keep the screen on.
+  useEffect(() => {
+    if (!busy || !node.current) return;
+    const stay = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    let lock: WakeLockSentinel | undefined, over = false;
+    navigator.wakeLock?.request("screen").then((l) => { if (over) void l.release(); else lock = l; }).catch(() => undefined);
+    addEventListener("beforeunload", stay);
+    return () => { over = true; removeEventListener("beforeunload", stay); lock?.release().catch(() => undefined); };
+  }, [busy]);
   useEffect(() => { localStorage.setItem(`titlo:receipts:${id.toLowerCase()}`, JSON.stringify(paid)); }, [paid, id]);
   useEffect(() => { localStorage.setItem(`titlo:held:${id.toLowerCase()}`, JSON.stringify(held)); }, [held, id]);
   // Held (cooling-off) payments: the receipt arrives when the lender settles at the window end; a return refunds them.
@@ -178,7 +187,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       const tok = have.tngn && have.tngn < BigInt(f.tngnUnits ?? 0) ? have.tngn : BigInt(f.tngnUnits ?? 0);
       if (udt && f.already && tok < 100_000n) throw new Error(`Your node holds ${money(tok, "tNGN")}. The hub needs at least ${money(100_000n, "tNGN")} to open a channel. Someone else can still pay for you.`);
       const openArgs = udt ? { pubkey: h.hub_pubkey, funding_amount: hex(tok), funding_udt_type_script: udt } : { pubkey: h.hub_pubkey, funding_amount: hex(CHANNEL_FUNDING) };
-      setBusy("Opening channel to hub (funding tx confirms on CKB, ~1–2 min)…");
+      setBusy("Opening channel to hub (funding tx confirms on CKB, 2 to 3 min)…");
       let o: any = null;
       for (let i = 0; i < 10 && !o; i++) {
         try { o = await n.invokeCommand("open_channel", [openArgs]); }
@@ -231,7 +240,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       setSignId(r.channelId); setBusy("Waiting for your JoyID signature…");
       const s = await submitWhenSigned(n, r.channelId, r.tx, () => stopSign.current);
       log(`JoyID-funded channel: funding tx ${s.funding_tx_hash}`);
-      setSignId(""); setBusy("Opening channel to hub (funding tx confirms on CKB, ~1–2 min)…");
+      setSignId(""); setBusy("Opening channel to hub (funding tx confirms on CKB, 2 to 3 min)…");
       await waitReady();
     } catch (e) { setErr((e as Error).message); }
     setSignId(""); setBusy("");
@@ -498,6 +507,8 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           <p className="muted">Demo funding: the lender sends your node testnet CKB{a.currency === "tNGN" ? " and tNGN (testnet)" : ""}, and your node opens a {a.currency === "tNGN" ? "tNGN (testnet)" : ckb(CHANNEL_FUNDING)} channel to the Titlo hub.</p>
           {channel && <p className="muted">Channel state: {channel.state?.state_name ?? String(channel.state)}</p>}
           <button disabled={!!busy || !nodeAddr} onClick={openChannel}>{busy || "Open channel"}</button>
+          {busy ? <p className="note testnet" role="status"><b>Stay on this page for 2 to 3 minutes.</b> Your payment node runs here, so leaving or locking the phone stops it.</p>
+            : <p className="muted">Takes 2 to 3 minutes. If it stops halfway, press the button again: your starter money is kept.</p>}
           {a.buyerAddress && !signId && <button className="secondary" disabled={!!busy || !nodeAddr} onClick={openWithJoyId}>Fund it from my JoyID wallet</button>}
           {signId && signCard}
           {closedMsg && <p className="badge ok" role="status">{closedMsg}</p>}
