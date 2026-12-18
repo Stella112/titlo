@@ -25,6 +25,12 @@ export function SelfRelease(p: { id: string; buyerAddress: string; deposit: stri
   const dep = (x: NonNullable<T>) => ({ txHash: x.lock_code_tx as `0x${string}`, index: 0, codeHash: x.lock_code_hash as `0x${string}`, hashType: "data2" as const });
   useEffect(() => { load().catch(() => undefined); const i = setInterval(() => load().catch(() => undefined), 20_000); return () => clearInterval(i); }, [p.id]);
   if (!t || t.lock_version !== 3 || !s || s.state === "elsewhere") return null;
+  // The lender normally releases within a minute of the last payment. Offer this only when that has not happened.
+  if (s.state === "held") {
+    const k = `titlo:release-wait:${p.id.toLowerCase()}`, since = Number(localStorage.getItem(k)) || Date.now();
+    if (!localStorage.getItem(k)) localStorage.setItem(k, String(since));
+    if (Date.now() - since < 180_000) return null;
+  }
   if (s.state === "buyer") return done ? <p className="badge ok" role="status">{done}</p> : null;
 
   async function start() {

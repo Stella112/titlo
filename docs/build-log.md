@@ -1151,7 +1151,7 @@ E2E RESULT: PASS
 
 **Numbers used (C20):** a hold is decided within 24 h at most; the payment itself lasts 72 h; Fiber's force-close margin is 160 min.
 
-**Not built (C19, C21, C25):** a separate watchtower for browser nodes, and access tokens on the Fiber RPC. The RPC listens on 127.0.0.1 only. Browser nodes use Fiber's built-in watchtower, which works only while the page is open.
+**Not built (C19, C21, C25):** a separate watchtower for browser nodes, and access tokens on the Fiber RPC (the token tool from Fiber's guide did not finish building: the development PC's disk was full). The RPC listens on 127.0.0.1 only. Browser nodes use Fiber's built-in watchtower, which works only while the page is open.
 
 **Deployed 14:12 UTC, tested live on the deployed version:**
 - `pitch-demos.ts` PASS 14:16:13, agreement `0xdfa8d305a5ea2564cffff6323b091458ee79babab548ad6c24dbbc7a774d2b5a`: an unpaid invoice proves nothing at 31 positions; an expired invoice is refused ("invoice is expired") and retried with a new hash; 5 held payments cancelled with the exact balance back; a swapped invoice with the same words and amount refused ("it pays someone other than your lender").
@@ -1165,3 +1165,10 @@ E2E RESULT: PASS
 | Checking a receipt against CKB testnet | 156 ms | 155 to 166 ms | 5 |
 
 All three Fiber nodes run on one server, so these times leave out real network distance. A phone will be slower.
+
+**More live tests on the deployed version:** `e2e-live` PASS 14:18:47. `e2e-title` PASS 14:22:52 (lock v3, completion authorisation). `e2e-features` PASS 14:22:34. `e2e-chain` PASS 14:24:26: the Protected record on CKB holds neither the receipt nor the salt, and cannot be tied to a receipt without the salt.
+
+**Browser run** (local web app, live API and hub, a throwaway key in place of JoyID), agreement `0x7f0acfd4d143218363dcea2ea7c7062baf8352e59dc305cbeb385f5b58511fe6`:
+- The safety test made a swapped invoice in the in-page node. Refused: "it pays someone other than your lender". Genuine payments of 3, 3 and 1 days passed the same check.
+- After day 7 the bike unlocked for good through the completion authorisation.
+- `TITLO_SILENT_AGREEMENTS` made the lender silent for this agreement only. The buyer's button appeared after 3 minutes, moved 300 testnet CKB from the payment key for the fee, and started the release after signing in the separate tab.

@@ -28,6 +28,8 @@ const COOLING_HOLD_MARGIN_MS = 12 * 3600 * 1000;
 const TOKEN_DEPOSIT_CELL = 240n * 100_000_000n;
 /** Old locks only (v1, v2): lender reclaim ~30 days (259,200 blocks) after the cells were created. Lock v3 has no such path. */
 const TITLE_TIMEOUT = relativeBlocks(259_200n);
+/** Testing only: agreements whose lender does not sign the release, to exercise the buyer's own path. Empty in normal use. */
+const SILENT = new Set((process.env.TITLO_SILENT_AGREEMENTS ?? "").toLowerCase().split(",").filter(Boolean));
 /** Lock v3 challenge window (C29): minutes on testnet so it can be shown; a real deployment would use about 14 days. */
 const CHALLENGE_WINDOW_BLOCKS = BigInt(process.env.TITLO_CHALLENGE_BLOCKS || 60);
 const hexUtf8 = (s: string) => ("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex;
@@ -355,6 +357,7 @@ export class TitloService {
 
   private async maybeReleaseTitle(a: AgreementRec) {
     await this.watchPending(a);
+    if (SILENT.has(a.id.toLowerCase())) return;
     const t = a.onchain.title;
     if (!t || t.releaseTx || a.returnedAt || this.unitsCredited(a) < a.n || (a.onchain.releaseAttempts ?? 0) >= 3) return;
     a.onchain.releaseAttempts = (a.onchain.releaseAttempts ?? 0) + 1;

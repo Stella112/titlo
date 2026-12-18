@@ -559,7 +559,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       )}
       {logCheck && <p className={logCheck.ok ? "badge ok" : "badge bad"}>{logCheck.ok ? `Payment record checked on this phone: ${logCheck.count} signed entries, none missing or changed` : `Payment record problem: ${logCheck.reason}`}</p>}
 
-      <TitleCard id={id} />
+      <TitleCard id={id} paid={st.completed} />
       {st.completed && a.buyerAddress && <SelfRelease id={id} buyerAddress={a.buyerAddress} deposit={a.deposit} currency={a.currency} log={log} payKey={() => keysRef.current?.ckb ?? null}
         link={async () => paid.find((r) => r.j === a.n)?.link || ((await api<{ receipts: { j: number; link: string }[] }>("GET", `/agreements/${id}/receipts`, { token: token! })).receipts.find((r) => r.j === a.n)?.link ?? null)}
         signCard={(sid, cancel) => <><a className="btn" href={`/sign#${sid}`} target="_blank" rel="noopener">Sign in JoyID (opens a new tab)</a><button className="secondary" onClick={cancel}>Cancel</button></>} />}
