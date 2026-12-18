@@ -42,7 +42,10 @@ const fail = (e: unknown) => {
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: err }) }] };
 };
 
-const ckbShannons = (s: string) => `${(Number(BigInt(s)) / 1e8).toLocaleString("en-US")} CKB (testnet)`;
+/** CKB has 8 decimals, tNGN has 2. */
+const money = (s: string, currency?: string) => currency === "tNGN" ? `${(Number(BigInt(s)) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })} tNGN (testnet)` : `${(Number(BigInt(s)) / 1e8).toLocaleString("en-US", { maximumFractionDigits: 8 })} CKB (testnet)`;
+/** For a reply's wording only, so a failed lookup never hides a payment that already went out. */
+const amountIn = async (id: string, amount: string) => { try { return money(amount, ((await api("GET", `/agreements/${id}/status`)) as { currency: string }).currency); } catch { return `${amount} base units (testnet)`; } };
 
 /** defaultToken: used by the stdio entry (no HTTP headers); HTTP requests pass their bearer token via authInfo. */
 export function buildServer(defaultToken?: string): McpServer {
@@ -72,7 +75,7 @@ export function buildServer(defaultToken?: string): McpServer {
     if (!tx) throw new ToolError("invalid_input", "agreement_tx is required (or an agreement_id whose agreement is recorded on CKB)");
     const r = await verifyReceipt(testnetClient(), { agreementTx: tx, link: a.receipt, j: a.j, anchors: a.anchors, protectedTx: a.protected_tx, protectedSalt: a.protected_salt });
     return ok(r, r.receipt_valid
-      ? `VALID: receipt proves ${r.units_proven}/${r.n} instalments; paid ${ckbShannons(r.total_paid_proven)} of ${ckbShannons(r.hp_price)}${r.protected_by_receipt ? "; Protected" : ""}.`
+      ? `VALID: receipt proves ${r.units_proven}/${r.n} instalments; paid ${money(r.total_paid_proven, r.currency)} of ${money(r.hp_price, r.currency)}${r.protected_by_receipt ? "; Protected" : ""}.`
       : `NOT VALID: ${r.reason}`);
   }));
 
@@ -85,8 +88,8 @@ export function buildServer(defaultToken?: string): McpServer {
     title: "Get payment status", description: "Public. Units paid, total paid, remaining, Protected status, pending holds, on-chain refs.",
     inputSchema: { agreement_id: hex32 }, annotations: { readOnlyHint: true },
   }, wrap(async (a: { agreement_id: string }) => {
-    const st = (await api("GET", `/agreements/${a.agreement_id}/status`)) as { units_paid: number; units_total: number; total_paid: string; hp_price: string; protected: boolean; threshold: string };
-    return ok(st, `${st.units_paid}/${st.units_total} instalments; paid ${ckbShannons(st.total_paid)} of ${ckbShannons(st.hp_price)}; Protected (${st.threshold}): ${st.protected ? "yes" : "no"}.`);
+    const st = (await api("GET", `/agreements/${a.agreement_id}/status`)) as { units_paid: number; units_total: number; total_paid: string; hp_price: string; protected: boolean; threshold: string; currency: string };
+    return ok(st, `${st.units_paid}/${st.units_total} instalments; paid ${money(st.total_paid, st.currency)} of ${money(st.hp_price, st.currency)}; Protected (${st.threshold}): ${st.protected ? "yes" : "no"}.`);
   }));
 
   s.registerTool("titlo_get_statement", {
@@ -114,7 +117,7 @@ export function buildServer(defaultToken?: string): McpServer {
   }, wrap(async (a: { agreement_id: string; units: number }, token) => {
     const inv = (await api("POST", `/agreements/${a.agreement_id}/invoices`, token, { units: a.units })) as { invoice: string; amount: string; units: number };
     return ok({ ...inv, pay_in_app: `https://titlo.xyz/a/${a.agreement_id}/pay`, note: "Not paid. Confirm in the Titlo app." },
-      `Invoice for ${inv.units} day(s), ${ckbShannons(inv.amount)}. Not paid — confirm it in the Titlo app.`);
+      `Invoice for ${inv.units} day(s), ${await amountIn(a.agreement_id, inv.amount)}. Not paid — confirm it in the Titlo app.`);
   }));
 
   s.registerTool("titlo_request_return", {
@@ -139,7 +142,7 @@ export function buildServer(defaultToken?: string): McpServer {
   }, wrap(async (a: { agreement_id: string; language: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/rights-pack`, token, { language: a.language }))));
 
   // ---------- lender (API enforces per-key caps + audit on money tools) ----------
-  const shannons = z.string().regex(/^[0-9]+$/, "integer shannons (1 CKB = 100000000)");
+  const shannons = z.string().regex(/^[0-9]+$/, "whole number in the agreement's base units: CKB 100000000 = 1 CKB, tNGN 100 = 1 tNGN");
   s.registerTool("titlo_create_agreement", {
     title: "Create an agreement (lender)",
     description: "Lender. Creates a hire-purchase agreement (testnet). The hash chain is seeded server-side. Returns the buyer link to share (contains the buyer's token; share only with the buyer). deposit + n × unit_price must equal hp_price.",
@@ -173,12 +176,12 @@ export function buildServer(defaultToken?: string): McpServer {
 
   s.registerTool("titlo_send_rebate", {
     title: "Send a rebate to the buyer (lender)",
-    description: "Lender, moves money. Keysend rebate (testnet CKB) to the buyer's Fiber node. Capped per call and per day for the calling key; refusals and payments are audited.",
+    description: "Lender, moves money. Keysend rebate (testnet, in the agreement's currency) to the buyer's Fiber node. Capped per call and per day for the calling key; refusals and payments are audited.",
     inputSchema: { agreement_id: hex32, amount: shannons, reason: z.string().min(1).max(60) },
     annotations: { destructiveHint: true, idempotentHint: false },
   }, wrap(async (a: { agreement_id: string; amount: string; reason: string }, token) => {
     const r = (await api("POST", `/agreements/${a.agreement_id}/rebates`, token, { amount: a.amount, reason: a.reason })) as { status: string; amount: string };
-    return ok(r, `Rebate ${ckbShannons(r.amount)}: ${r.status}.`);
+    return ok(r, `Rebate ${await amountIn(a.agreement_id, r.amount)}: ${r.status}.`);
   }));
 
   s.registerTool("titlo_list_arrears", {

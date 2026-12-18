@@ -25,5 +25,6 @@ const csv = await call(lender, "titlo_export_portfolio", { format: "csv" });
 check("export as CSV", !csv.err && csv.d.csv.startsWith("agreement_id,"));
 const i = await call(buyer, "titlo_request_invoice", { agreement_id: id, units: 1 });
 check("invoice comes back unpaid, to confirm in the app", !i.err && /app|not paid/i.test(i.t));
+check("invoice and status name the agreement's currency", i.t.includes("100.00 tNGN") && /of 800\.00 tNGN/.test((await call(pub, "titlo_get_status", { agreement_id: id })).t));
 console.log(fail ? "TOOLS: FAIL" : "TOOLS: PASS");
 process.exit(fail ? 1 : 0);
