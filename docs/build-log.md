@@ -1269,3 +1269,15 @@ Frontend only. No API, contract or route changed. One new library: `lucide-react
 - Home, agreement and payment pages at 320, 375, 768 and 1280 px: no sideways overflow.
 
 **Simpler version published 21:19 UTC. First full run with JoyID, by Maris, on a phone as they report:** agreement `0x7b1f899ce8d5ec82f6699aab4f0345959e3baddbe2173f937e4bdd8c1323468f`. Accepted with a JoyID passkey 19:54:28 (`0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852`); wallet started 21:27:19; invoice for 1 day 21:31:38; paid 21:31:45, payment hash `0x286dbf51aaf8f5e34311a9e468f0d544c92ff310c84ef8a98cb3d706c8736fb5`, 100.00 tNGN (testnet). `get_invoice` on the lender's node: `Paid`. The server keeps no device type, so the phone itself is not confirmed by the logs.
+
+## Final check and demo film (18 Dec 2026, 22:07 to 22:45 UTC)
+
+**Checked on the deployed version.** Offline: core 73, ckb 27, all eight API test scripts, type checks in seven packages. Deployed code matches the repository. Public MCP server: 16 tools, 3 resource templates, 3 prompts.
+
+**Live, all PASS:** `pitch-demos` 22:14:25 (payment median 215 ms of 10; cancel to money back 122 ms of 5; receipt check 152 ms of 5), `e2e-live` 22:16:06, `e2e-side` 22:20:50, `contract-audit-live` 23/23, `e2e-tngn` 22:25:34 (release `0x1736a556fb67c7fde70c32458a6ce9e52cfa8ac0d632c1fffe980b3061097749`).
+- The first `e2e-tngn` run stopped at "tNGN balance restored". The money was back (80,656.60 tNGN before and after); the test waited for every hold on the channel to clear, and another agreement had one open. The test now compares with its own starting point.
+
+**Filmed agreement `0x207224cdca86400ba6dd56eb3ecf934bb33a9a4e24b323c529673c3a0d91510a`** (local copy of the same web app, live API and hub, real browser node; test key in place of JoyID, agreement to title in one run):
+- Agreement `0x2c469839cdbc95bfb3812e0356b74156feea7fa30051dc6ab1672565e2a8eb55`; Protected record `0xbee9d4b97507cc1b2095c02592764640efe07367c1fcd96749fa371faf1f610b`; title and deposit released `0x38aa31e8be81d3f2cb2637be38c8b53bcf165fda2dc4a566f5442ed29c507a9b`, 24 s after the last payment.
+- Channel ready after 260 s. The first payment took 43.5 s; the test buyer's hold stalled on the same hub in the same seconds, cause not found. The later payments took 4.4 to 5.5 s each.
+- Swapped invoice refused in 0.17 s. A held day was given back from the lender's screen and confirmed by the buyer's node.

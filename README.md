@@ -1,48 +1,90 @@
+![Titlo: every instalment is proof you own it](docs/img/hero.jpg)
+
 # Titlo
 
-**Titlo turns every instalment payment into proof of ownership.**
+**Titlo turns every instalment payment into proof of ownership.** The secret that completes a Fiber payment becomes the buyer's receipt, and anyone the buyer shows it to can check it against CKB.
 
-**Testnet only.** Titlo runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN (testnet) have no value and cannot be redeemed.
+**[Try the demo](https://titlo.xyz)** · **[Check a real receipt, no sign-in](https://titlo.xyz/verify?a=0x2c469839cdbc95bfb3812e0356b74156feea7fa30051dc6ab1672565e2a8eb55&j=1&x=0x94cf0c34b9c72d1fe1595011febdfd8fdf4774674679281849820be350b0fb1e)** · **[API and AI assistant guide](https://titlo.xyz/docs)** · **[What is tested](docs/status.md)**
 
-- **Live demo:** https://titlo.xyz
-- **API and AI assistant guide:** https://titlo.xyz/docs
+> **Testnet only.** CKB testnet and Fiber testnet. Test money has no value. The bike, solar kit, meter and agent's cash are simulated.
 
-## The problem
+| | |
+|---|---|
+| **Problem** | Nigerians buy motorbikes, solar kits and more in instalments, but the payment records stay with the seller. In a dispute the buyer may have nothing to show. |
+| **Solution** | Each payment gives the buyer a receipt that the seller cannot quietly change. After the last one, the digital title and deposit are released to the buyer on CKB. |
+| **For** | Buyers who pay bit by bit, the lenders who finance them, and the investors and unions who need records they can check. |
 
-People who buy motorbikes, solar kits and phones in instalments often hold no proof they can use. Records sit with the lender. A missed or disputed payment can cost the buyer the bike, even after most of the price is paid.
+## One journey, four steps
 
-## What Titlo does
+![Sign, pay a day, unlock, check the receipt](docs/img/journey.jpg)
 
-1. The buyer opens a link, reads the agreement in plain words and accepts it with a JoyID passkey. The agreement goes on CKB.
-2. The buyer pays day by day over Fiber. Each payment gives a receipt that anyone can check against CKB.
-3. The bike or solar kit (simulated) unlocks when the lender's node has settled the payment.
-4. During cooling-off, or for a conditional day, the payment is only held. Cancelling it releases the money to the buyer.
-5. Once the buyer has paid 1/2 of the price (3/5 for vehicles), a **Protected** record goes on CKB. Scanning the bike's code shows it.
-6. The last payment releases the digital title record and the deposit to the buyer, enforced by a CKB lock script.
+1. **Sign.** The buyer accepts with a JoyID passkey. The agreement goes on CKB.
+2. **Pay a day.** A Fiber node inside the web page pays the lender.
+3. **Unlock.** The receipt arrives and the bike (simulated) unlocks.
+4. **Check.** The receipt is checked in the browser against CKB.
 
-A Spore title is a digital record and evidence. It is **not** a registered vehicle title.
+## Proof that is easy to check
 
-## How it uses Fiber and CKB
+![A valid receipt, and the same receipt refused after one change](docs/img/proof.jpg)
 
+## Where Fiber and CKB are used
+
+| Fiber Network | CKB |
+|---|---|
+| Daily payments through a hub, from a node in the browser | The signed agreement, with the root every receipt must match |
+| Receipts, made from the payment's own secret | Protected, dispute and refused-payment records |
+| Held payments that the lender can give back | The digital title (a Spore) and the deposit |
+| Paid contract audits: no report, no charge | Our Rust lock script, which releases both only to the buyer |
+
+```mermaid
+flowchart LR
+  B["Buyer's phone<br/>web app, JoyID, Fiber node"] -- Fiber payment --> H[Hub node] -- Fiber payment --> L[Lender node]
+  L -. payment secret = receipt .-> B
+  L --- A["REST API, MCP server,<br/>signed receipt log"]
+  A -- agreement, records --> C[("CKB testnet")]
+  C -- title and deposit --> B
+  B -- checks receipts directly --> C
 ```
- Buyer's phone                     Titlo server                       CKB testnet
- ┌───────────────────────┐        ┌────────────────────────────┐     ┌──────────────────────────┐
- │ Web app, JoyID passkey│  WSS   │ Hub node ── Lender node    │     │ Agreement (holds x0)     │
- │ Fiber node (fiber-js) ├────────┤ REST API, MCP server       ├─────┤ Protected, dispute and   │
- │ Receipt check         │ HTTPS  │ Signed receipt log         │     │ refused-payment records  │
- └──────────┬────────────┘        └────────────────────────────┘     │ titlo-lock: title +      │
-            │                                                        │ deposit                  │
-            └────────────── receipts are checked directly ───────────┤                          │
-                                                                     └──────────────────────────┘
-```
 
-- **Receipts:** each agreement has a hash chain. Its root, x0, is in the agreement on CKB. Paying for k days reveals the value k steps further along. Hashing that value back must give x0.
-- **Masked invoices:** the invoice carries the chain value hidden by a fresh number, so an unpaid invoice reveals nothing.
-- **Holds:** conditional payments use hold invoices with their own random hash. They never touch the chain.
-- **Receipt log:** the lender signs every event and links it to the one before, so a removed or changed entry shows.
-- **titlo-lock (Rust):** releases the title and deposit only to the buyer, with the final receipt and the lender's signature. If the lender is silent, the buyer can release them after a waiting time, in which the lender can object only with a signed public record. The lender has no way to take them back alone.
-- **Check before paying:** the buyer's phone compares every invoice with the lender-signed agreement on CKB and refuses a swapped one.
-- **tNGN (testnet):** our own test token (xUDT), paid over Fiber token channels.
+## More screens
+
+| Lender: collect a held payment or give it back | Contract check: AI reads, code does the sums |
+|---|---|
+| ![Lender requests](docs/img/lender.jpg) | ![Contract check finds charges above the stated total](docs/img/contract-check.jpg) |
+
+| Last payment made: title and deposit released | Protected: what anyone sees when they scan the bike |
+|---|---|
+| ![Title release transactions](docs/img/title-release.jpg) | <img src="docs/img/protected.jpg" width="320" alt="Protected status, with its record found on CKB"> |
+
+## Real transactions
+
+| What happened | CKB testnet |
+|---|---|
+| Agreement signed, in the run shown above | [`0x2c469839…eb55`](https://testnet.explorer.nervos.org/transaction/0x2c469839cdbc95bfb3812e0356b74156feea7fa30051dc6ab1672565e2a8eb55) |
+| Buyer reached Protected, same run | [`0xbee9d4b9…610b`](https://testnet.explorer.nervos.org/transaction/0xbee9d4b97507cc1b2095c02592764640efe07367c1fcd96749fa371faf1f610b) |
+| Title and deposit released to the buyer, same run | [`0x38aa31e8…7a9b`](https://testnet.explorer.nervos.org/transaction/0x38aa31e8be81d3f2cb2637be38c8b53bcf165fda2dc4a566f5442ed29c507a9b) |
+| Agreement accepted with a real JoyID passkey | [`0x65737032…a852`](https://testnet.explorer.nervos.org/transaction/0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852) |
+| Title claimed by the buyer alone, lender silent | [`0x4af22b04…38a6`](https://testnet.explorer.nervos.org/transaction/0x4af22b042558173f454032237fd214b558b929f6dbc1921e67a49c66163f38a6) |
+
+The run shown above used a test key in place of the JoyID fingerprint.
+
+## Try it yourself
+
+1. Open [titlo.xyz](https://titlo.xyz) and choose **Try it: buy a demo bike**.
+2. Choose **Continue with JoyID**, then **Sign the agreement**.
+3. Choose **Get ready to pay**. Opening a real Fiber channel takes 2 to 5 minutes. Keep the page open.
+4. Choose **Today**. The receipt arrives and the bike unlocks.
+5. Choose **Check my receipt**.
+
+Then look under **More options**: try a swapped invoice and see it refused, or hold a payment and give it back as the lender. There are 20 new demos a day in total and 5 per network, reset at 00:00 UTC. [Receipt checks](https://titlo.xyz/verify) and the [contract check](https://titlo.xyz/check) need no demo.
+
+## What makes it safe
+
+- **An unpaid invoice proves nothing.** The receipt value is hidden until the payment completes.
+- **A swapped invoice is refused before paying.** The phone compares it with the signed agreement on CKB.
+- **Held payments never count as ownership** until the lender collects them.
+- **The receipt log is signed and linked,** so a removed or changed entry shows.
+- **The lender cannot take the title back alone.** If the lender goes silent, the buyer can claim the title and deposit after a waiting time.
 
 ## Implemented, tested, simulated, roadmap
 
@@ -56,7 +98,7 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 | **Simulated** | Bike controller, solar device, usage meter, payment agent and cash. |
 | **Roadmap** | An independently run watchtower, live event subscription, real naira, physical devices, other sectors, mainnet. |
 
-**Measured on testnet, 18 December 2026** (all three Fiber nodes on one server, so a phone will be slower)
+**Measured on testnet, 18 December 2026** (all Fiber nodes on one server; a phone is slower)
 
 | What | Median | Runs |
 |---|---|---|
@@ -64,12 +106,20 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 | Cancelling a held payment, to the money confirmed back with the payer | 0.22 s | 5 |
 | Checking a receipt against CKB | 0.16 s | 5 |
 
-**Limits to know**
+From a browser, most payments took 4 to 6 seconds. One took 43 seconds, and the cause is not known.
+
+<details>
+<summary><b>Limits to know</b></summary>
+
+- The title is a digital record and evidence. It is **not** a registered vehicle title.
+- The lender creates the receipt chain, so a receipt is used together with the signed log and the agreement on CKB.
 - A phone that stays offline is not guaranteed protection. Our watchtower can act for it, but it shares the hub's server and its punishment step was not tested.
 - Refunds after settlement are voluntary payments by the lender. Nothing guarantees them.
 - The Hire-Purchase Act text was compared with the published Act, not by a lawyer. It covers motor vehicles; a solar kit is probably outside it (section 1), so the app makes no legal claim for those. Documents are drafts, not legal advice.
 - The Pidgin, Yoruba and Hausa texts have not been checked by a native speaker.
 - The demo pays for its buyers' channel funding from a test wallet.
+
+</details>
 
 ## Run it locally
 

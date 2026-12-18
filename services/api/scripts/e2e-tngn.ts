@@ -79,7 +79,7 @@ const ph = await payInv(hold.invoice);
 await until("hold received", async () => (await api("GET", `/agreements/${ag.id}/status`)).holds_pending.length === 1, 120_000, 1500);
 const cc = await api("POST", `/agreements/${ag.id}/holds/${hold.link_index}/cancel`, L);
 const pf = await settled(ph.payment_hash);
-const c2 = await until("tNGN balance restored", async () => { const b = await tChan(); return b.offered === 0n ? b : null; }, 120_000, 1500);
+const c2 = await until("tNGN balance restored", async () => { const b = await tChan(); return b.offered <= c1.offered ? b : null; }, 120_000, 1500); // other agreements may have holds open
 check("hold cancelled -> buyer's tNGN payment Failed, balance restored", cc.state === "Cancelled" && pf.status === "Failed" && c2.local === c1.local, `${fmtTngn(c1.local)} -> ${fmtTngn(c2.local)}`);
 
 // lender rebate: 10 tNGN by keysend over the tNGN channels
