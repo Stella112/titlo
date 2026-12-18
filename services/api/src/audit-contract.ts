@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Contract auditor, the part that decides (CLAUDE.md 6.7, 7b P0). The AI only reads: it returns clauses and figures,
+ * Contract auditor, the part that decides (build spec 6.7, 7b P0). The AI only reads: it returns clauses and figures,
  * each with a quote from the contract. This file checks every quote against the text, drops what is not there, and
  * does all the arithmetic itself in integer minor units. No number in the result was calculated by the AI.
  */

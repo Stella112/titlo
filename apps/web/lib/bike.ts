@@ -1,4 +1,4 @@
-// Simulated bike controller (CLAUDE.md §6.5, revised by the security review). It stores the lender's CKB key at
+// Simulated bike controller (build spec §6.5, revised by the security review). It stores the lender's CKB key at
 // pairing and accepts only lender-signed credentials: access credentials (from the reconciled ownership ledger) and
 // day passes (cooling-off holds, grace). Receipts are proofs of payment for the verifier, not device keys.
 export interface BikeState {

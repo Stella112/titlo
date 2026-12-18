@@ -1,5 +1,5 @@
 /**
- * Lender keys, per-key caps and the audit log (CLAUDE.md 6.8: "Lender money tools enforce per-key caps and
+ * Lender keys, per-key caps and the audit log (build spec 6.8: "Lender money tools enforce per-key caps and
  * write an audit record"). Applies to REST and MCP alike (MCP forwards the caller's key).
  */
 import { appendFile, readFile } from "node:fs/promises";

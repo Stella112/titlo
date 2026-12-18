@@ -1,5 +1,5 @@
 /**
- * HMAC-signed webhooks (CLAUDE.md 6.8).
+ * HMAC-signed webhooks (build spec 6.8).
  * Delivery: POST JSON {id, type, created_at, data}; headers
  *   Titlo-Event: <type>, Titlo-Delivery: <id>,
  *   Titlo-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>

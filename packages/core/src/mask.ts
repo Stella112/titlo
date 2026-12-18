@@ -2,7 +2,7 @@ import { bytesToHex, hexToBytes, toHex32, type Hex32 } from "./hex";
 import { sha256Bytes } from "./sha256";
 
 /**
- * Masked chain invoices (CLAUDE.md C14): preimage = x_j XOR SHA256("TITLO_PAD_V1" ‖ agreement_id ‖ nonce).
+ * Masked chain invoices (build spec C14): preimage = x_j XOR SHA256("TITLO_PAD_V1" ‖ agreement_id ‖ nonce).
  * The nonce is public (it travels in the invoice description). Every invoice has a fresh one, so every invoice has a
  * fresh Fiber payment hash: an expired or cancelled invoice burns nothing, and its replacement may cover the same units.
  * An unpaid invoice shows only SHA256(preimage). XOR is its own inverse, so the payer unmasks with the same call.

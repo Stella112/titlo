@@ -1,5 +1,5 @@
 // Browser node keys (Fiber identity key + CKB key), encrypted at rest.
-// Primary: WebAuthn PRF (passkey-derived secret). Fallback: passphrase (PBKDF2). CLAUDE.md §4.3.
+// Primary: WebAuthn PRF (passkey-derived secret). Fallback: passphrase (PBKDF2). build spec §4.3.
 const STORE = "titlo:node-keys:v1";
 const enc = new TextEncoder();
 const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b instanceof Uint8Array ? b : new Uint8Array(b))));

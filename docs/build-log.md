@@ -9,7 +9,7 @@ Evidence log for every phase gate. Times are UTC. Testnet only.
 **Started:** 2026-12-17 ~15:17 UTC, on the builder's Windows workstation (`C:\FIBER`), not the VPS.
 
 ### Plan
-- **Files:** `CLAUDE.md`, `.gitignore`, `.env.example` (names only), `pnpm-workspace.yaml`, `package.json`, `README.md` stub, §5 directory skeleton, `docs/build-log.md`.
+- **Files:** `build spec`, `.gitignore`, `.env.example` (names only), `pnpm-workspace.yaml`, `package.json`, `README.md` stub, §5 directory skeleton, `docs/build-log.md`.
 - **Commands:** `git clone --depth 1 --branch v0.10.1 https://github.com/nervosnetwork/fiber.git vendor-src/fiber` (git-ignored, read-only reference); grep the RPC README and source; `npm view` / `gh release view` / `pip index` for package and binary versions.
 - **Gate:** this file lists every RPC method and field we plan to use, each with a README line ref at v0.10.1, plus Corrections.
 
@@ -56,7 +56,7 @@ Enums and types:
 
 ### §4 facts verified against source
 
-| Fact (CLAUDE.md §4) | Result | Evidence |
+| Fact (build spec §4) | Result | Evidence |
 |---|---|---|
 | Testnet config: p2p `/ip4/0.0.0.0/tcp/8228`, rpc `127.0.0.1:8227`, CKB rpc `https://testnet.ckbapp.dev/`, 2 bootnodes | ✅ | `config/testnet/config.yml` L4, L16–18, L90, L93 |
 | UDT whitelist key | ✅ key is `ckb.udt_whitelist` (entries: `name`, `script`, `cell_deps`, `auto_accept_amount`) | `config/testnet/config.yml` L94 |
@@ -421,16 +421,16 @@ Started 2026-12-17 ~16:40 UTC, after Maris chose Caddy for WSS.
 - **Gate:** a real browser payment over WSS → receipt → simulator unlocks (screen recording by Maris; JoyID needs Maris's passkey).
 
 ### Corrections
-8. **WSS uses Caddy, not nginx (Maris approved, 2026-12-17).** CLAUDE.md §6.2 says nginx stream + TLS on 443, but port 443 on the shared beam VPS is owned by `edge-caddy`. Caddy's `reverse_proxy` performs the WebSocket upgrade to fnn's P2P port, which accepts WS on that same port.
+8. **WSS uses Caddy, not nginx (Maris approved, 2026-12-17).** build spec §6.2 says nginx stream + TLS on 443, but port 443 on the shared beam VPS is owned by `edge-caddy`. Caddy's `reverse_proxy` performs the WebSocket upgrade to fnn's P2P port, which accepts WS on that same port.
    - **Evidence:** an HTTP/1.1 upgrade through Caddy returns `101`.
    - **Shared config:** backed up to `/opt/edge/Caddyfile.bak.titlo.<ts>`. Validated and reloaded. The other six sites returned identical status codes before and after.
 9. **fiber-js requires `SharedArrayBuffer`** (`src/index.ts` L22–39). Its page must therefore be cross-origin isolated, and COOP `same-origin` breaks JoyID's popup flow. JoyID runs on the non-isolated contract page and the node on the isolated pay page.
-10. **Channel funding fallback** (CLAUDE.md allows a fallback; logging which one).
+10. **Channel funding fallback** (build spec allows a fallback; logging which one).
     - The hub can't simply open a channel to the browser: an auto-accepting acceptor contributes about 99 CKB of its own (`DEFAULT_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT = MIN_OCCUPIED_CAPACITY + DEFAULT_MIN_SHUTDOWN_FEE`, config.rs L28–36), so the browser node needs on-chain CKB anyway.
     - **Used for the demo:** the lender wallet sends 600 testnet CKB once per agreement to the browser node's own CKB key, and the browser node opens a 500 CKB channel to the hub itself.
     - JoyID external funding remains the target (not built yet).
 11. **Routing for a fresh browser node.** Its gossip graph lags. After about 5 minutes it had 417–477 of the 954 channels and not the hub↔lender one, so `send_payment` failed with "no path found". Fix: `GET /hub` returns a `hop_hints` entry (README v0.10.1 `send_payment.hop_hints`: hub pubkey, hub→lender channel outpoint, hub fee rate 0x3e8 ppm, tlc_expiry_delta 0xdbba00), and the pay page passes it.
-12. **The WSS peer can drop.** Right after connecting, the first `open_channel` failed with "feature not found, waiting for peer to send Init message", and `list_peers` no longer showed the hub. Fix: `connect_peer` + retry, plus a 5 s peer watchdog on the pay page (CLAUDE.md §4.1 auto-reconnect).
+12. **The WSS peer can drop.** Right after connecting, the first `open_channel` failed with "feature not found, waiting for peer to send Init message", and `list_peers` no longer showed the hub. Fix: `connect_peer` + retry, plus a 5 s peer watchdog on the pay page (build spec §4.1 auto-reconnect).
 
 ### Evidence so far (browser pane, isolated pay page, 2026-12-17 ~16:57 UTC)
 - `crossOriginIsolated=true`. fiber-js 0.10.1 module loaded in 3.9 s and the node started in 4.3 s (`03e74d22…34b920`, v0.10.1). **Connected to the hub over WSS** 2.1 s later.
@@ -776,10 +776,10 @@ Started 2026-12-17 ~22:57 UTC with Maris's go-ahead.
 
 ## Product doc received (2026-12-17 ~23:30 UTC)
 
-Maris pasted the full product description. It is saved as `docs/product.md` and is the source of truth for product details (CLAUDE.md §3; this closes the "product doc link" open input).
+Maris pasted the full product description. It is saved as `docs/product.md` and is the source of truth for product details (build spec §3; this closes the "product doc link" open input).
 
 ### Provider change for AI (Phase 10): Fortytwo instead of Anthropic
-- Maris decided "Use Fortytwo" (2026-12-17). This supersedes CLAUDE.md §4.3 "LLM: Anthropic API via `ANTHROPIC_API_KEY`".
+- Maris decided "Use Fortytwo" (2026-12-17). This supersedes build spec §4.3 "LLM: Anthropic API via `ANTHROPIC_API_KEY`".
 - Facts come from the public docs at docs.fortytwo.network, read 2026-12-17:
   - API: OpenAI Chat Completions compatible at `https://api.fortytwo.network/v1`, with `Authorization: Bearer $FORTYTWO_API_KEY`. Keys start `sk-ft-v1-`. Server-side only (no browser CORS).
   - Models: `qwen/qwen4-35b-a3b` and `deepseek/deepseek-v4.1-flash-1017`. `response_format` `json_schema` with `strict: true` is supported.
@@ -812,7 +812,7 @@ Maris pasted the full product description. It is saved as `docs/product.md` and 
 
 **Doc facts superseded by source**
 - `final_expiry_delta` minimum: the doc says 16 h; Fiber v0.10.1 source gives 9,600,000 ms (Correction 1).
-- Hash chain: the doc's x_N = H(seed) is satisfied by the build's x_N = SHA256(seed ‖ agreement_id) (CLAUDE.md §6.1).
+- Hash chain: the doc's x_N = H(seed) is satisfied by the build's x_N = SHA256(seed ‖ agreement_id) (build spec §6.1).
 
 ## Phase 2b: Hire-Purchase Act statements (MUST, completes Phase 2)
 - **`packages/core/src/statements.ts`:** pure functions with integer arithmetic.
@@ -910,7 +910,7 @@ Maris approved the product direction and asked for 12 corrections before any new
   - A keysend refund after settlement (return after the window) reduces money totals, but `units_paid` (chain.last) and the buyer's link stay credited.
 - **pt 4:** titlo-lock path (a) checks x_N, all outputs → buyer lock and the fee cap. It does not check that the title Spore's identity (type) and the deposit's type and data are preserved one-to-one.
 - **pt 5:**
-  - The code already uses 9,600,000 ms = 160 min (Correction 1). `docs/product.md` and CLAUDE.md §4.1 still say 16 h.
+  - The code already uses 9,600,000 ms = 160 min (Correction 1). `docs/product.md` and build spec §4.1 still say 16 h.
   - The API exposes one `holdDeadline`, without separating invoice expiry, TLC expiry, cancellation and confirmed recovery.
 - **pt 6:** after the window, the UI says the lender "refunds" days paid minus days used. Nothing guarantees that: no collateral, only a lender keysend.
 - **pt 9:** the statement and UI state thresholds (½, ⅗ for vehicles), "court order required", s.6 heads and s.84 as fact. The statute text is not in the repo (UNVERIFIED).
@@ -993,7 +993,7 @@ Maris approved the product direction and asked for 12 corrections before any new
 - Refunds after settlement are lender-initiated and not guaranteed. The Spore is evidence, not a registered title.
 - Legal figures are unverified against the statute. The statement notes say it is not a statutory notice, and tenders are the buyer's declarations.
 - One engine serves all sectors.
-- Also updated: CLAUDE.md §4.1 (160 min), the `docs/product.md` corrections preface, and the UI wording (contract screen, return card, title card).
+- Also updated: build spec §4.1 (160 min), the `docs/product.md` corrections preface, and the UI wording (contract screen, return card, title card).
 
 **Tests**
 - Core vitest **52/52**: new `chain-v2.test.ts`, which checks the unpaid hash at every index and in every advance, v2 vectors, the planner, the ledger and access. The old tests are pinned to v1.

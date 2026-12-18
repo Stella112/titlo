@@ -271,7 +271,7 @@ export class TitloService {
     return { credential: a.access?.credential ?? null, units_credited: this.unitsCredited(a), completion: await this.completion(a) };
   }
 
-  /** Mint the title Spore + deposit cell under titlo-lock once the buyer has accepted (CLAUDE.md 6.3). Idempotent. */
+  /** Mint the title Spore + deposit cell under titlo-lock once the buyer has accepted (build spec 6.3). Idempotent. */
   private async maybeMintTitle(a: AgreementRec) {
     if (!this.lockFor(a) || a.returnedAt || a.onchain.title || !a.buyerAddress || !a.onchain.agreementTx || (a.onchain.titleAttempts ?? 0) >= 3) return;
     a.onchain.titleAttempts = (a.onchain.titleAttempts ?? 0) + 1;
@@ -534,7 +534,7 @@ export class TitloService {
       id, createdAt: now(), assetType: i.assetType, assetDescription: i.assetDescription, n: i.n,
       unitPrice: i.unitPrice.toString(), cashPrice: i.cashPrice.toString(), hpPrice: i.hpPrice.toString(),
       deposit: i.deposit.toString(),
-      // CLAUDE.md §3: Protected after half; three-fifths for motor vehicles, which includes motorbikes (C9).
+      // build spec §3: Protected after half; three-fifths for motor vehicles, which includes motorbikes (C9).
       threshold: i.assetType === "car" || i.assetType === "bike" ? { num: 3, den: 5 } : { num: 1, den: 2 },
       buyerPubkey: i.buyerPubkey ?? "", buyerLockHash: i.buyerLockHash ?? ZERO32, buyerTokenHash: undefined, lenderPubkey: this.lenderPubkey, lenderCkbPubkey: this.ckb.publicKey,
       x0: await chainRoot(seed, id, i.n, 2), seedEnc: this.store.encryptSeed(seed), chainVersion: 2,
@@ -1090,7 +1090,7 @@ export class TitloService {
     return { ...rec, explorer: w.explorer };
   }
 
-  /** Write the Protected record once total paid crosses the threshold (CLAUDE.md 6.3). Idempotent. */
+  /** Write the Protected record once total paid crosses the threshold (build spec 6.3). Idempotent. */
   private async maybeProtect(a: AgreementRec) {
     if (a.onchain.protectedTx || a.chain.last < 1 || !this.status(a.id).protected_by_receipts) return;
     const j = a.chain.last;
@@ -1129,7 +1129,7 @@ export class TitloService {
   }
 
   /**
-   * Grace request (CLAUDE.md §6.4/§6.5): the lender backend issues a day pass signed with the lender's CKB key.
+   * Grace request (build spec §6.4/§6.5): the lender backend issues a day pass signed with the lender's CKB key.
    * Policy (testnet demo): 1-3 days per pass, at most GRACE_DAYS_MAX grace days per agreement, only while not completed.
    */
   async requestGrace(id: string, days: number, reason: string) {

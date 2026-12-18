@@ -72,7 +72,7 @@ function common(c: Common) {
 
 /**
  * Normal chain invoice: preimage = x_{last+k}. Asserts SHA256(preimage) == expectedPaymentHash
- * (= x_{last+k-1}) before returning, as required by CLAUDE.md §6.1.
+ * (= x_{last+k-1}) before returning, as required by build spec §6.1.
  */
 export async function chainInvoiceParams(
   c: Common & { preimage: Hex32; expectedPaymentHash: Hex32 },
@@ -90,7 +90,7 @@ export function holdInvoiceParams(c: Common & { paymentHash: Hex32 }): NewInvoic
   return { ...common(c), payment_hash: toHex32(c.paymentHash, "paymentHash") };
 }
 
-/** amount = units × unit price (CLAUDE.md §6.1). */
+/** amount = units × unit price (build spec §6.1). */
 export function priceFor(units: number, unitPrice: bigint): bigint {
   if (!Number.isSafeInteger(units) || units < 1) throw new CoreError("invalid_input", "units must be a positive integer");
   if (unitPrice <= 0n) throw new CoreError("invalid_input", "unit price must be positive");

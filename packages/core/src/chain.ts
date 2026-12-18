@@ -74,7 +74,7 @@ export async function chainRoot(seed: Hex32, agreementId: Hex32, n: number, v: C
 }
 
 export interface VerifyOptions {
-  /** Upper bound on hashes computed by one call (CLAUDE.md §6.1 "max j checked per call configurable"). */
+  /** Upper bound on hashes computed by one call (build spec §6.1 "max j checked per call configurable"). */
   maxSteps?: number;
   /** Agreement length; links beyond N are rejected. */
   n?: number;

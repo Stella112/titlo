@@ -298,7 +298,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       const units = Math.max(days, st.min_units_next_invoice ?? 1);
       setBusy(`Requesting invoice for ${units} day(s)…`);
       // A cancelled/expired invoice burns its hash forever; if this day count hits a burnt hash, step up
-      // to the next payable count (the extra link is priced in, CLAUDE.md §6.1) and show the real amount.
+      // to the next payable count (the extra link is priced in, build spec §6.1) and show the real amount.
       let inv: { invoice: string; payment_hash: string; amount: string; link_index: number; units: number; nonce?: string; kind?: string; cooling_off_ends_at?: string } | null = null;
       for (let u = units; u < units + 5 && !inv; u++) {
         try { inv = await api("POST", `/agreements/${id}/invoices`, { token: token!, body: { units: u, ...(hold ? { kind: "hold" } : {}) } }); }

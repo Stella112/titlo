@@ -1,5 +1,5 @@
 // Titlo MCP server (testnet). Tools call the Titlo REST API and forward the caller's bearer token,
-// so access levels (public / buyer / lender) are enforced by the API itself. CLAUDE.md §6.8.
+// so access levels (public / buyer / lender) are enforced by the API itself. build spec §6.8.
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { testnetClient, verifyReceipt, VerifyError } from "@titlo/ckb";

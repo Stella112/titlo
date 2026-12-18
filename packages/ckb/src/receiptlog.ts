@@ -3,7 +3,7 @@ import { sha256Bytes, bytesToHex } from "@titlo/core";
 import { canonicalJson } from "./records";
 
 /**
- * Signed, linked receipt log (CLAUDE.md C2/C13). One append-only list of events per agreement. Each event is signed by
+ * Signed, linked receipt log (build spec C2/C13). One append-only list of events per agreement. Each event is signed by
  * the lender's CKB key and carries the SHA-256 of the previous signed event, so an entry cannot be changed, dropped
  * from the middle or reordered without breaking the log. A refund is a new event; nothing is ever removed.
  * `key` makes recording idempotent: the same payment or refund can be recorded once only.
