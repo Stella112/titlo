@@ -8,7 +8,7 @@
   },
   "servers": [
     {
-      "url": "https://titlo.16-61-50-207.sslip.io/api/v1"
+      "url": "https://titlo.xyz/api/v1"
     }
   ],
   "components": {
@@ -3526,6 +3526,105 @@
                     "maxLength": 120
                   }
                 }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sign-in/message": {
+      "post": {
+        "summary": "One-time text to sign in with a passkey (5 minutes)",
+        "tags": [
+          "public"
+        ],
+        "x-access": "public",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sign-in": {
+      "post": {
+        "summary": "Find the agreements accepted with this passkey; returns a 90-day buyer key for each",
+        "tags": [
+          "public"
+        ],
+        "x-access": "public",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "maxLength": 400
+                  },
+                  "signature": {
+                    "type": "string",
+                    "maxLength": 10000
+                  },
+                  "identity": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "sign_type": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "message",
+                  "signature",
+                  "identity",
+                  "sign_type"
+                ]
               }
             }
           }

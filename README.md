@@ -4,8 +4,8 @@
 
 **Testnet only.** Titlo runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN (testnet) have no value and cannot be redeemed.
 
-- **Live demo:** https://titlo.16-61-50-207.sslip.io
-- **API and AI assistant guide:** https://titlo.16-61-50-207.sslip.io/docs
+- **Live demo:** https://titlo.xyz
+- **API and AI assistant guide:** https://titlo.xyz/docs
 
 ## The problem
 
@@ -50,9 +50,9 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 
 | | What |
 |---|---|
-| **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release, with and without the lender. Swapped invoices refused before payment. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Paid AI audit over Fiber (HTTP 402). Usage batches and care steps. Register of approved lenders on CKB. Solar codes. |
+| **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release, with and without the lender. Swapped invoices refused before payment. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Paid AI audit over Fiber (HTTP 402). Usage batches and care steps. Register of approved lenders on CKB. Access tokens on every Fiber node. Solar codes. |
 | **Tested in a desktop browser, not on a phone** | Usage, care step and lender register screens. Payment from the Fiber node inside the page, in CKB and tNGN. Channel funded from the buyer's own wallet (a test key stood in for JoyID). Backup and restore with a passphrase. Taking money out of a channel and reopening. Lender, union, investor and asset pages. |
-| **Implemented, not fully tested** | A separate watchtower for phone nodes and access tokens on the Fiber nodes (both need switching on). JoyID on a phone. Getting money back from an old channel after losing the phone (closing is tested, the final claim is not). Passkey-protected key and restore on a second phone. Read aloud in each language. |
+| **Implemented, not fully tested** | A separate watchtower for phone nodes (connection tested; punishing an old channel state not tested). JoyID on a phone. Getting money back from an old channel after losing the phone (closing is tested, the final claim is not). Passkey-protected key and restore on a second phone. Read aloud in each language. |
 | **Simulated** | Bike controller, solar device, usage meter, payment agent and cash. |
 | **Roadmap** | An independently run watchtower, live event subscription, real naira, physical devices, other sectors, mainnet. |
 
@@ -65,7 +65,7 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 | Checking a receipt against CKB | 0.16 s | 5 |
 
 **Limits to know**
-- A phone that stays offline is not protected: Fiber's watchtower runs inside the page and works only while it is open.
+- A phone that stays offline is not guaranteed protection. Our watchtower can act for it, but it shares the hub's server and its punishment step was not tested.
 - Refunds after settlement are voluntary payments by the lender. Nothing guarantees them.
 - The Hire-Purchase Act wording and thresholds have not been checked by a lawyer. Documents are drafts, not legal advice.
 - The Pidgin, Yoruba and Hausa texts have not been checked by a native speaker.

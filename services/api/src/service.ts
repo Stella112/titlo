@@ -70,6 +70,12 @@ export const GRACE_DAYS_MAX = 3;
 export const DEMO_SCHEME = "demo-riders";
 const tokenHash = (t: string) => ("0x" + createHash("sha256").update(t).digest("hex")) as Hex32;
 
+/** The key behind a signature. JoyID sends its identity as JSON, so field order must not matter. */
+function passkeyOf(identity: string, signType: string): string {
+  try { const j = JSON.parse(identity) as { publicKey?: unknown; keyType?: unknown }; if (typeof j.publicKey === "string") return `${signType}:${String(j.keyType)}:${j.publicKey.toLowerCase().replace(/^0x/, "")}`; } catch { /* plain public key */ }
+  return `${signType}:${identity.toLowerCase()}`;
+}
+
 export class TitloService {
   private lenderPubkey = "";
   /** Hub node the browser connects to over WSS (set from config). */
@@ -382,8 +388,37 @@ export class TitloService {
     const a = this.store.get(id);
     if (!a?.buyerTokenHash || !token) return false;
     const h = Buffer.from(createHash("sha256").update(token).digest());
-    const want = Buffer.from(a.buyerTokenHash.slice(2), "hex");
-    return h.length === want.length && timingSafeEqual(h, want);
+    const is = (x: string) => { const want = Buffer.from(x.slice(2), "hex"); return h.length === want.length && timingSafeEqual(h, want); };
+    return is(a.buyerTokenHash) || !!a.signInKeys?.some((k) => k.until > Date.now() && is(k.hash));
+  }
+
+  private signIns = new Map<string, number>();
+  /** One-time text for signing in. It is not an agreement and moves nothing. */
+  signInText() {
+    const t = Date.now(), code = randomBytes(16).toString("hex");
+    for (const [k, until] of this.signIns) if (until < t || this.signIns.size > 2000) this.signIns.delete(k);
+    this.signIns.set(code, t + 300_000);
+    return { message: `Titlo (CKB testnet) - sign in to titlo.xyz and show my agreements. This accepts nothing and pays nothing. Code ${code}` };
+  }
+  /**
+   * Finds the buyer's agreements on a new device. The match is on the passkey that signed the acceptance,
+   * never on an address the caller names. Each match gets a fresh buyer key for 90 days (the newest five are kept).
+   */
+  async signIn(i: { message: string; signature: string; identity: string; signType: string }) {
+    const code = / Code ([0-9a-f]{32})$/.exec(i.message)?.[1] ?? "", until = this.signIns.get(code);
+    this.signIns.delete(code);
+    if (!until || until < Date.now() || !i.message.startsWith("Titlo (CKB testnet) - sign in to titlo.xyz")) throw new ApiError("not_authorised", "this sign-in has run out; try again");
+    let ok = false;
+    try { ok = await ccc.Signer.verifyMessage(i.message, new ccc.Signature(i.signature, i.identity, i.signType as ccc.SignerSignType)); } catch { ok = false; }
+    if (!ok) throw new ApiError("not_authorised", "the signature does not match");
+    const who = passkeyOf(i.identity, i.signType), mine = this.store.all().filter((a) => a.acceptance && passkeyOf(a.acceptance.identity, a.acceptance.signType) === who);
+    const out = mine.map((a) => {
+      const key = randomBytes(24).toString("hex");
+      a.signInKeys = [...(a.signInKeys ?? []).filter((k) => k.until > Date.now()).slice(-4), { hash: tokenHash(key), until: Date.now() + 90 * 86_400_000 }];
+      return { id: a.id, asset: a.assetDescription, buyer_token: key };
+    });
+    if (out.length) await this.store.save();
+    return { agreements: out };
   }
 
   private agreementBody(a: AgreementRec): AgreementBody {
@@ -1014,7 +1049,7 @@ export class TitloService {
   }
 
   /** Public base URL used in share links. */
-  publicBase = "https://titlo.16-61-50-207.sslip.io";
+  publicBase = "https://titlo.xyz";
 
   /**
    * Hire-Purchase Act statement (testnet), signed by the lender's CKB key: s.6 (paid / due and unpaid / to become payable),

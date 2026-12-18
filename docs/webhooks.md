@@ -3,7 +3,7 @@
 HMAC-signed event notifications. Register an endpoint with the lender key:
 
 ```bash
-curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorization: Bearer $LENDER" \
+curl -X POST https://titlo.xyz/api/v1/webhooks -H "authorization: Bearer $LENDER" \
   -H content-type:application/json -d '{"url":"https://example.org/titlo","events":["payment.received","hold.cancelled"]}'
 # -> {"id":"…","secret":"whsec_…","events":[…]}   (the secret is shown once; store it)
 ```

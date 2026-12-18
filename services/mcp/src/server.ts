@@ -113,7 +113,7 @@ export function buildServer(defaultToken?: string): McpServer {
     annotations: { readOnlyHint: false, destructiveHint: false },
   }, wrap(async (a: { agreement_id: string; units: number }, token) => {
     const inv = (await api("POST", `/agreements/${a.agreement_id}/invoices`, token, { units: a.units })) as { invoice: string; amount: string; units: number };
-    return ok({ ...inv, pay_in_app: `https://titlo.16-61-50-207.sslip.io/a/${a.agreement_id}/pay`, note: "Not paid. Confirm in the Titlo app." },
+    return ok({ ...inv, pay_in_app: `https://titlo.xyz/a/${a.agreement_id}/pay`, note: "Not paid. Confirm in the Titlo app." },
       `Invoice for ${inv.units} day(s), ${ckbShannons(inv.amount)}. Not paid — confirm it in the Titlo app.`);
   }));
 
@@ -153,7 +153,7 @@ export function buildServer(defaultToken?: string): McpServer {
     annotations: { destructiveHint: false, idempotentHint: false },
   }, wrap(async (a: Record<string, unknown>, token) => {
     const ag = (await api("POST", "/agreements", token, a)) as { id: string; x0: string; buyer_token: string };
-    const link = `https://titlo.16-61-50-207.sslip.io/a/${ag.id}#k=${ag.buyer_token}`;
+    const link = `https://titlo.xyz/a/${ag.id}#k=${ag.buyer_token}`;
     return ok({ agreement_id: ag.id, x0: ag.x0, buyer_link: link }, `Agreement ${ag.id} created (testnet). Share the buyer link with the buyer only.`);
   }));
 

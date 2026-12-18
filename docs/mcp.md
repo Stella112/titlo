@@ -1,6 +1,6 @@
 # Titlo MCP server (testnet)
 
-- **Endpoint:** `https://titlo.16-61-50-207.sslip.io/mcp`
+- **Endpoint:** `https://titlo.xyz/mcp`
 - **Transport:** streamable HTTP, stateless (POST only).
 - **stdio:** `services/mcp/src/stdio.ts`.
 - **SDK:** `@modelcontextprotocol/sdk` 1.32.2.
@@ -70,7 +70,7 @@ All ids and receipts are `0x` followed by 64 hex characters.
 Uses MCP Inspector's CLI:
 
 ```
-npx @modelcontextprotocol/inspector --cli https://titlo.16-61-50-207.sslip.io/mcp --transport http \
+npx @modelcontextprotocol/inspector --cli https://titlo.xyz/mcp --transport http \
   --method tools/call --tool-name titlo_verify_receipt \
   --tool-args-json '{"agreement_id":"0x9c9aa6937aacf6469b4cc8ada1d45ef35554f5fbe10af3c52d74da900d07a0ac","receipt":"0x0c5984c67a3b7756e850c4dcb56cd4e527e36c88de91c3e017fa185ad1a27b1f","j":2}'
 ```

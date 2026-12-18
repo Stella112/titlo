@@ -1,0 +1,24 @@
+/** Offline: passkey sign-in only finds agreements accepted with the same key. */
+import { randomBytes } from "node:crypto"; import { tmpdir } from "node:os"; import { join } from "node:path";
+import { ccc, testnetClient } from "@titlo/ckb";
+import { TitloService } from "../src/service.js"; import { Store } from "../src/store.js";
+let fail = 0; const check = (l: string, ok: boolean) => { if (!ok) fail++; console.log(ok ? "PASS" : "FAIL", l); };
+const k = (b: string) => new ccc.SignerCkbPrivateKey(testnetClient(), "0x" + b.repeat(32)), me = k("11"), other = k("22");
+const store = new Store(join(tmpdir(), `titlo-si-${randomBytes(4).toString("hex")}.json`), randomBytes(32)), svc = new TitloService(store, { nodeInfo: async () => ({ pubkey: "02" + "ab".repeat(32) }) } as never, k("01"));
+Object.assign(svc as object, { chainWrite: async () => ({ txHash: "0x" + "ab".repeat(32), explorer: "x" }) });
+await svc.init();
+const mk = async (s: ccc.SignerCkbPrivateKey, address?: string) => { const a = await svc.createAgreement({ assetType: "bike", assetDescription: "B", n: 5, unitPrice: 100n, cashPrice: 500n, hpPrice: 600n, deposit: 100n } as never) as any; const g = await s.signMessage(svc.acceptanceText(a.id)); await svc.accept(a.id, { address: address ?? await s.getRecommendedAddress(), signature: g.signature, identity: g.identity, signType: g.signType }); return a.id as string; };
+const mine = await mk(me), theirs = await mk(other), trap = await mk(other, await me.getRecommendedAddress());
+const go = async (s: ccc.SignerCkbPrivateKey, message = svc.signInText().message) => { const g = await s.signMessage(message); return svc.signIn({ message, signature: g.signature, identity: g.identity, signType: g.signType }); };
+const no = (p: Promise<unknown>) => p.then(() => false, () => true);
+const r = await go(me);
+check("finds only agreements signed with this key, not one that merely names its address", r.agreements.length === 1 && r.agreements[0]!.id === mine);
+check("the new key opens that agreement and no other", svc.buyerTokenOk(mine, r.agreements[0]!.buyer_token) && !svc.buyerTokenOk(theirs, r.agreements[0]!.buyer_token) && !svc.buyerTokenOk(trap, r.agreements[0]!.buyer_token));
+const m = svc.signInText().message; await go(me, m);
+check("a sign-in cannot be used twice", await no(go(me, m)));
+check("made-up text is refused", await no(go(me, m.replace(/.{32}$/, "0".repeat(32)))));
+const m2 = svc.signInText().message, g = await other.signMessage(m2);
+check("another key's signature under my name is refused", await no(svc.signIn({ message: m2, signature: g.signature, identity: me.publicKey, signType: g.signType })));
+for (let i = 0; i < 6; i++) await go(me);
+check("only the newest five keys stay", store.get(mine)!.signInKeys!.length === 5 && !svc.buyerTokenOk(mine, r.agreements[0]!.buyer_token));
+console.log(fail ? "SIGN-IN: FAIL" : "SIGN-IN: PASS"); process.exit(fail ? 1 : 0);

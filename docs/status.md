@@ -19,6 +19,9 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Instalment payment from the browser node (fiber-js 0.10.1 over WSS) | Implemented, Tested live in a desktop browser | Not yet on a phone |
 | tNGN (testnet xUDT) payments, CKB-node buyer | Implemented, Tested | `e2e-tngn.ts`, Phase 9 gate |
 | tNGN payments from the browser node | Implemented, Tested live in a desktop browser | 18 December: payments of 3 days and 1 day, each receipt checked on the device. Not yet on a phone |
+| **Sign-in** | | |
+| Sign in with JoyID from any page, and "My agreements" | Implemented, Tested with a stand-in key | Full flow run in a browser with a local key in place of the passkey. The JoyID window itself needs a person: not yet tested here |
+| Find your agreements on another device with one signature | Implemented, Tested | `signin-test.ts` 6/6: one-time code, matched to the key that signed the acceptance, never to a named address. Does not move the payment node |
 | **Receipts and verification** | | |
 | Hash-chain receipt: v2 domain-separated chain, with masked invoices (C1, C14) | Implemented, Tested | Core vitest (58), `invoice-log-test.ts`, `e2e-live.ts`. An unpaid invoice reveals nothing and burns nothing: the same days can be invoiced again. Tag is `TITLO/chain/v2` with the agreement id in the seed step, not `TITLO_V1` in every step (Maris approved keeping it) |
 | Conditional (hold) invoices with independent random payment hashes | Implemented, Tested | `e2e-live.ts` (hold cancel, hold settle), `e2e-cooling.ts` |
@@ -82,8 +85,8 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Pay to use: a batch of units per payment, customer-made spending chain (C34, C38) | Implemented, Tested on testnet (staging copy), screens in a desktop browser; **the meter is simulated** | `e2e-side.ts`. A signature proves who signed a reading, not that it is physically right |
 | Care plan: several held steps, each taken or given back (C35) | Implemented, Tested on testnet (staging copy), screens in a desktop browser | `e2e-side.ts`. At most 2 held at once. Fiber does not prove that the work was done |
 | Register of approved lenders on CKB, checked in the buyer's browser | Implemented, Tested on testnet, screens in a desktop browser | Entry `0x12198c03…936e`. Titlo's own testnet list with one demo lender; not a licence |
-| Access tokens on the Fiber RPC (C21) | On the watchtower node: Implemented, Tested. On the hub, lender and buyer nodes: made, **not switched on yet** | `infra/access/`. Those three nodes listen on 127.0.0.1 only |
-| Separate watchtower for phone nodes (C19, C25) | Implemented, not fully tested; **phones are not connected to it yet** | Its own node and gate run on the server; `check-watch.mjs` 8/8, and a browser node sent it its channel and every update. Punishing an old channel state while a phone is off was not tested. It shares the hub's server. **A phone that stays offline is not protected today** |
+| Access tokens on the Fiber RPC (C21) | Implemented, Tested live on all four nodes | `check-tokens.mjs` 12/12: each token works only on its own node and only for its own rights. The nodes also listen on 127.0.0.1 only |
+| Separate watchtower for phone nodes (C19, C25) | Implemented, not fully tested | Its own node and gate run on the server; `check-watch.mjs` 8/8, and a browser node sent it its channel and every update. Punishing an old channel state while a phone is off was not tested. It shares the hub's server. It covers channels opened after the phone connected to it. **Protection for an offline phone is not guaranteed** |
 | Live event subscription from the node (C36) | Roadmap (not built) | The server polls |
 | Naira on-ramp, physical devices, other sectors, mainnet | Roadmap (not built) | |
 

@@ -22,15 +22,15 @@ export function TryDemo() {
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
   return (
-    <div className="card">
+    <div className="card demo">
       <div className="badges"><span className="badge testnet">tNGN (testnet), not redeemable</span><span className="badge sim">Simulated devices</span></div>
-      <h2 style={{ marginTop: 0 }}>Try it as a buyer</h2>
-      <p className="muted">Get your own demo agreement: 7 days at 100 tNGN (testnet) a day. Accept with a JoyID passkey, pay from a Fiber node inside this page, and watch the simulated device unlock.</p>
+      <h2>Try it as a buyer</h2>
+      <p className="muted">Get your own agreement: 7 days at 100 tNGN (testnet) a day. Accept it with JoyID, pay, and watch the simulated device unlock.</p>
       {mine && <a className="btn" href={`/a/${mine}`}>Continue my demo</a>}
       {mine && <a className="btn secondary" href={`/lender?demo=${mine}`}>See my demo as the lender</a>}
       <button className={mine ? "secondary" : undefined} onClick={() => start("bike")} disabled={busy}>{busy ? "Creating your agreement…" : mine ? "New motorbike demo" : "Try the motorbike demo"}</button>
       <button className="secondary" onClick={() => start("solar")} disabled={busy}>{mine ? "New solar kit demo" : "Try the solar kit demo"}</button>
-      {err && <p className="badge bad">{err}</p>}
+      {err && <p className="note bad" role="alert">{err}</p>}
       <p className="muted">No real money. Keep using this browser: your demo&apos;s key is stored only here. Demos are limited each day, and an unaccepted one expires after 24 hours.</p>
     </div>
   );

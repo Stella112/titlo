@@ -5,7 +5,7 @@
 **Remote, over streamable HTTP.** Add this to an MCP client config:
 
 ```json
-{ "mcpServers": { "titlo": { "type": "http", "url": "https://titlo.16-61-50-207.sslip.io/mcp" } } }
+{ "mcpServers": { "titlo": { "type": "http", "url": "https://titlo.xyz/mcp" } } }
 ```
 
 For buyer tools, add `"headers": { "Authorization": "Bearer <buyer token>" }`.
@@ -14,7 +14,7 @@ For buyer tools, add `"headers": { "Authorization": "Bearer <buyer token>" }`.
 
 ```json
 { "mcpServers": { "titlo": { "command": "pnpm", "args": ["--filter", "@titlo/mcp", "exec", "tsx", "src/stdio.ts"],
-  "env": { "TITLO_API_URL": "https://titlo.16-61-50-207.sslip.io/api/v1" } } } }
+  "env": { "TITLO_API_URL": "https://titlo.xyz/api/v1" } } } }
 ```
 
 ## 2. Three calls
@@ -22,7 +22,7 @@ For buyer tools, add `"headers": { "Authorization": "Bearer <buyer token>" }`.
 These use the live demo agreement `0x9c9aa693…a0ac` on CKB testnet.
 
 ```
-I=npx @modelcontextprotocol/inspector --cli https://titlo.16-61-50-207.sslip.io/mcp --transport http
+I=npx @modelcontextprotocol/inspector --cli https://titlo.xyz/mcp --transport http
 AG=0x9c9aa6937aacf6469b4cc8ada1d45ef35554f5fbe10af3c52d74da900d07a0ac
 $I --method tools/list
 $I --method tools/call --tool-name titlo_get_status --tool-args-json "{\"agreement_id\":\"$AG\"}"

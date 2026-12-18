@@ -93,7 +93,7 @@ export class Titlo {
     throw new TitloError(last?.json?.error?.code ?? "no_answer", last?.json?.error?.message ?? "no report was delivered", { payment_hash: bill.payment_hash, money_back: back });
   }
   private async post(body: string, hash?: string) {
-    const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl ?? "https://titlo.16-61-50-207.sslip.io/api/v1"}/audit`, { method: "POST", body, headers: { "content-type": "application/json", ...(hash ? { "x-titlo-payment-hash": hash } : {}) }, signal: AbortSignal.timeout(270_000) });
+    const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl ?? "https://titlo.xyz/api/v1"}/audit`, { method: "POST", body, headers: { "content-type": "application/json", ...(hash ? { "x-titlo-payment-hash": hash } : {}) }, signal: AbortSignal.timeout(270_000) });
     return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, any> };
   }
 }

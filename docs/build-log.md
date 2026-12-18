@@ -1195,10 +1195,17 @@ All three Fiber nodes run on one server, so these times leave out real network d
 - The Biscuit command-line tool is not needed: npm `@biscuit-auth/biscuit-wasm` 0.6.0 makes tokens that fnn accepts.
 - A node refuses to start if its watchtower address does not answer. The phone tries the address first and goes on without it.
 
-**Not done yet:** deploying this version, the gate's public address, and switching tokens on for the hub, lender and buyer nodes (`infra/access/enable-tokens.sh`).
+**Done later the same evening:** this version deployed, the gate's public address, and tokens on for the hub, lender and buyer nodes (see the next section).
 
 **Browser run, 19:18 to 19:23 UTC** (local web app, staging API, throwaway key in place of JoyID), agreement `0x3d09c9171f725b50e8ce9e861f32916624e613076a2b73dafe941c040a66139c`:
 - The lender showed as approved, read from CKB. The instalment payment checked the register first, `0xd8f7f61b9069f051…`, and its receipt was valid.
 - 5 kWh bought, 1 used; the same unit a second time was refused. Ownership stayed at 0 of 7 until the instalment.
 - Two care steps paid; the lender screen took one and gave one back. The page said "given back" after its own node confirmed it.
 - The watchtower got the browser's channel, 8 revocations and 18 settlement updates, with no failures.
+
+## titlo.xyz, node tokens live, JoyID sign-in (18 Dec 2026, 19:20 to 19:50 UTC)
+
+- `https://titlo.xyz` and `www` serve the site over HTTPS; the old sslip.io address still works. Only Titlo's blocks in the shared proxy file changed.
+- Node tokens are on for hub, lender and buyer nodes: `check-tokens.mjs` 12/12. `e2e-side.ts` PASS on the deployed version with tokens on, 19 s.
+- **Sign-in with JoyID** in the header and on the home page, plus a "My agreements" page. One signature finds agreements on another device. The server matches the key that signed the acceptance; `signin-test.ts` 6/6, including an agreement that only names the caller's address.
+- **Found while checking:** the demo button refused visitors ("the testnet wallet needs a top-up") with 45,736 CKB free. Demos that were accepted or opened hours ago and then left still held money back. They now hold it for two hours, and the wallet floor is 10,000 CKB instead of 20,000. `demo-limits-test` 13/13.

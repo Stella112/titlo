@@ -11,6 +11,7 @@ export interface DemoLimits {
   /** CKB (shannons) set aside for each demo that may still be accepted and funded. */ reserve: bigint;
 }
 export const DEMO_TTL_MS = 24 * 3_600_000;
+export const DEMO_HOLD_MS = 2 * 3_600_000;
 export const DEMO_TENDERS_MAX = 2;
 export interface DemoUse { createdAt: string; accepted: boolean; funded: boolean }
 
@@ -18,7 +19,7 @@ const CKB = 100_000_000n;
 export function demoLimitsFromEnv(env: Record<string, string | undefined>): DemoLimits {
   return {
     perDay: Number(env.DEMO_PER_DAY ?? 20), perAddress: Number(env.DEMO_PER_ADDRESS ?? 5),
-    walletFloor: BigInt(env.DEMO_WALLET_FLOOR_CKB ?? 20_000) * CKB, reserve: BigInt(env.DEMO_RESERVE_CKB ?? 6_000) * CKB,
+    walletFloor: BigInt(env.DEMO_WALLET_FLOOR_CKB ?? 10_000) * CKB, reserve: BigInt(env.DEMO_RESERVE_CKB ?? 6_000) * CKB,
   };
 }
 
@@ -43,7 +44,9 @@ export function checkDemoLimits(l: DemoLimits, demos: readonly DemoUse[], fromAd
   if (fromAddress >= l.perAddress)
     throw new ApiError("limit_exceeded", "your network has used its demo agreements for today; continue one you already opened", { per_address: l.perAddress });
   // Once accepted, the agreement, title and deposit cells are already paid for: only node funding and later records remain.
-  const open = demos.reduce((s, d) => s + (d.accepted ? (d.funded ? 0n : l.reserve / 2n) : demoExpired(d.createdAt, false, now) ? 0n : l.reserve), 0n);
+  // After two quiet hours a demo no longer holds money back: abandoned ones would otherwise shut new visitors out.
+  const fresh = (d: DemoUse) => now - Date.parse(d.createdAt) < DEMO_HOLD_MS;
+  const open = demos.reduce((s, d) => s + (d.funded || !fresh(d) ? 0n : d.accepted ? l.reserve / 2n : l.reserve), 0n);
   if (balance - open - l.reserve < l.walletFloor)
     throw new ApiError("limit_exceeded", "the demo is paused: the testnet wallet needs a top-up");
 }

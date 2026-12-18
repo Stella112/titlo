@@ -60,6 +60,8 @@ const routes: Route[] = [
   { m: "post", p: "/agreements/{id}/care/{oid}/steps/{n}/invoice", a: "buyer", s: "Hold invoice for one step, with its own payment hash. Steps go in order; at most 2 are held at once.", ok: 201 },
   { m: "post", p: "/agreements/{id}/care/{oid}/steps/{n}/settle", a: "lender", s: "The step was done: take the held payment (per-key caps; audited)" },
   { m: "post", p: "/agreements/{id}/care/{oid}/steps/{n}/cancel", a: "lender", s: "The step was not done: release the held payment (per-key caps; audited)", body: "cancelHold" },
+  { m: "post", p: "/sign-in/message", a: "public", s: "One-time text to sign in with a passkey (5 minutes)" },
+  { m: "post", p: "/sign-in", a: "public", s: "Find the agreements accepted with this passkey; returns a 90-day buyer key for each", body: "signIn" },
   { m: "get", p: "/hub", a: "public", s: "Hub WSS multiaddr and hop hints for browser nodes" },
   { m: "post", p: "/agreements/{id}/release", a: "public", s: "Release title Spore + deposit to the buyer with the final receipt x_N (enforced by titlo-lock on CKB)", body: "release" },
   { m: "post", p: "/agreements/{id}/rebates", a: "lender", s: "Keysend rebate to the buyer (per-key caps; audited)", body: "rebate", ok: 201 },
@@ -102,7 +104,7 @@ for (const r of routes) {
 const doc = {
   openapi: "3.1.0",
   info: { title: "Titlo REST API (testnet)", version: "0.1.0", description: "CKB testnet + Fiber testnet only. No real money. Amounts are shannons (1 CKB = 100000000) as decimal strings. Buyer routes accept the per-agreement buyer token or a buyer API key; lender routes need the lender key. Generated from the API's zod schemas by services/api/scripts/gen-openapi.ts." },
-  servers: [{ url: "https://titlo.16-61-50-207.sslip.io/api/v1" }],
+  servers: [{ url: "https://titlo.xyz/api/v1" }],
   components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } }, schemas: { Error: errorEnv } },
   paths,
 };

@@ -72,6 +72,8 @@ export interface AgreementRec {
   buyerPubkey: string; // buyer's Fiber node pubkey ("" until the buyer's node registers)
   buyerLockHash: Hex32; // 0x00.. until the buyer accepts
   buyerTokenHash?: Hex32; // SHA-256 of the per-agreement buyer bearer token (token itself is only in the share link)
+  /** Buyer keys given out by signing in with the passkey that accepted the agreement. */
+  signInKeys?: { hash: Hex32; until: number }[];
   buyerAddress?: string;
   acceptance?: { address: string; message: string; signature: string; identity: string; signType: string; at: string };
   /** Lender-signed completion authorisation, once every instalment is credited. */

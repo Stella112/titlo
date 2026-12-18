@@ -1,6 +1,6 @@
 # Titlo REST API (testnet)
 
-- **Base URL:** `https://titlo.16-61-50-207.sslip.io/api/v1`
+- **Base URL:** `https://titlo.xyz/api/v1`
 - **Spec:** `docs/openapi.yaml` (OpenAPI 3.1, generated from the API's zod schemas).
 - **Amounts:** shannons as decimal strings (1 CKB = 100000000).
 - **Testnet only.**
@@ -12,7 +12,7 @@ Tokens:
 - `$LENDER`: the lender key.
 
 ```bash
-B=https://titlo.16-61-50-207.sslip.io/api/v1; AG=0x9c9aa6937aacf6469b4cc8ada1d45ef35554f5fbe10af3c52d74da900d07a0ac
+B=https://titlo.xyz/api/v1; AG=0x9c9aa6937aacf6469b4cc8ada1d45ef35554f5fbe10af3c52d74da900d07a0ac
 J='-H content-type:application/json'
 
 # public
@@ -65,7 +65,7 @@ Webhook signature guide: `docs/webhooks.md`.
 `POST /demo/agreements` needs no key. The optional body `{ "asset": "solar" }` picks the solar kit (default `bike`). It returns `{ id, buyer_token, lender_token, network }` for a new 7 x 100 tNGN (testnet) agreement.
 
 ```bash
-curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/demo/agreements
+curl -X POST https://titlo.xyz/api/v1/demo/agreements
 ```
 
 Limits (`limit_exceeded`, 422), set by `DEMO_PER_DAY` (20), `DEMO_PER_ADDRESS` (5), `DEMO_WALLET_FLOOR_CKB` (20000) and `DEMO_RESERVE_CKB` (6000). `DEMO_PER_DAY=0` switches it off. A demo not accepted within 24 hours expires. A demo can record 2 tenders.

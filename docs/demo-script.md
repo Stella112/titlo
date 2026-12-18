@@ -3,13 +3,13 @@
 Use a phone with Chrome and JoyID. Use a **new** demo: motorbikes created before 11:52 UTC on 18 December carry the old 1/2 threshold. Amounts are 100 tNGN (testnet) a day for 7 days, with a 100 deposit.
 
 **Before recording**
-- Open https://titlo.16-61-50-207.sslip.io and check that it loads.
+- Open https://titlo.xyz and check that it loads.
 - Do one full practice run. Opening the payment channel takes 1 to 2 minutes; cut that wait from the video.
 - Never show a full buyer link, lender key or share link on screen.
 
 | # | Show | Say |
 |---|---|---|
-| 1 | Home page, **Try the motorbike demo** | "Buyers pay for bikes day by day, but the proof stays with the lender. Titlo gives it to the buyer." |
+| 1 | Home page, **Sign in with JoyID**, then **Try the motorbike demo** | "Buyers pay for bikes day by day, but the proof stays with the lender. Titlo gives it to the buyer." |
 | 2 | Agreement page, **Accept with JoyID** | "One fingerprint, no seed phrase. The agreement is now on CKB testnet." |
 | 3 | **Pay instalments**, create the node, open the channel | "A Fiber node runs inside this page. The demo funds its channel." |
 | 4 | Pay **Today**; the receipt appears, the bike unlocks | "The payment is the receipt. The bike here is simulated." |
@@ -22,6 +22,7 @@ Use a phone with Chrome and JoyID. Use a **new** demo: motorbikes created before
 | 10 | **Help, rights pack and sharing**: choose Pidgin, **Prepare my rights pack**, **Read aloud** | "Drafts of a letter, a statement request and a certificate. Not legal advice." |
 | 11 | Pay the remaining days; **Title & deposit** shows **Released to you** | "The last payment releases the digital title record and the deposit. The lock on CKB enforces it. If the lender goes silent, the buyer can release them after a waiting time. The lender cannot take them back alone." |
 | 12 | `/check`, paste the sample contract | "The AI reads the contract, our code does the sums, and it finds charges that don't add up." |
+| 12b | On the payment page: **Pay to use**, buy 5 units, use 1, then **Safety test: use the same unit twice** | "One payment buys several units. Only this phone can release them, and the meter refuses to count one twice. The meter is simulated." |
 | 13 | Solar demo: enter a code | "Same engine, different product. These are OpenPAYGO codes." |
 | 14 | An AI assistant connected to `/mcp` verifies a receipt | "Assistants can check proofs, but no tool can move a buyer's money." |
 
@@ -30,6 +31,8 @@ Use a phone with Chrome and JoyID. Use a **new** demo: motorbikes created before
 2. An expired invoice is retried without reusing its hash.
 3. A conditional payment is cancelled, and the payer's own node confirms the money is back.
 4. A swapped invoice is refused before payment.
+
+**Pay per result** (run `services/api/scripts/e2e-side.ts` on the server and show the output): an audit is paid and delivered; a damaged file is cancelled, and the payer's own node confirms the money is back.
 
 **Say** "conditional payment cancellation and confirmed fund recovery", not "automatic refund".
 

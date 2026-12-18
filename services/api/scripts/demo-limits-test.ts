@@ -12,7 +12,8 @@ check("yesterday's demos do not use today's cap", refused([use(13), use(14), use
 check("address cap refuses the 3rd", /your network/.test(refused([], 2, 100_000n * C)));
 check("wallet floor: exactly enough is allowed, 1 shannon less is refused", refused([], 0, 24_000n * C) === "" && /paused/.test(refused([], 0, 24_000n * C - 1n)));
 check("open demos reserve CKB; finished and expired ones do not", /paused/.test(refused([use(1)], 0, 24_000n * C)) && refused([use(1, true, true), use(30)], 0, 24_000n * C) === "");
-check("accepted but unfunded demo reserves only what is left to pay (half)", /paused/.test(refused([use(30, true, false)], 0, 25_999n * C)) && refused([use(30, true, false)], 0, 26_000n * C) === "");
+check("accepted but unfunded demo reserves only what is left to pay (half)", /paused/.test(refused([use(1, true, false)], 0, 25_999n * C)) && refused([use(1, true, false)], 0, 26_000n * C) === "");
+check("a demo untouched for two hours holds nothing back", refused([use(3), use(3, true, false)], 0, 24_000n * C) === "" && /paused/.test(refused([use(1.9)], 0, 24_000n * C)));
 check("expiry: unaccepted after 24 h only", demoExpired(use(25).createdAt, false, T) && !demoExpired(use(23).createdAt, false, T) && !demoExpired(use(25).createdAt, true, T));
 check("spoofed X-Forwarded-For prefix is ignored", clientAddress("1.1.1.1, 9.9.9.9", "127.0.0.1") === "9.9.9.9" && clientAddress(undefined, "127.0.0.1") === "127.0.0.1");
 check("IPv6 counts per /64", clientAddress("2001:db8:1:2:aaaa::1", "x") === clientAddress("2001:db8:1:2:bbbb:0:0:9", "x") && clientAddress("2001:db8:1:3::1", "x") !== clientAddress("2001:db8:1:2::1", "x"));

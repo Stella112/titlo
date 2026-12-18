@@ -62,6 +62,7 @@ export const schemas = {
   shareParams: z.object({ id: hex32, sid: z.string().uuid() }),
   graceParams: z.object({ id: hex32, gid: z.string().uuid() }),
   hashParam: z.object({ hash: hex32 }),
+  signIn: z.object({ message: z.string().max(400), signature: z.string().max(10_000), identity: z.string().max(2000), sign_type: z.string().max(40) }),
   watchQuery: z.object({ watch_id: z.string().regex(/^[0-9a-f]{64}$/) }),
   /** Paid audit: the contract as text, or a text file as base64. */
   paidAudit: z.object({ text: z.string().min(1).max(100_000).optional(), file_base64: z.string().min(4).max(200_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(), currency: z.enum(["CKB", "tNGN"]).default("CKB") }).refine((b) => !!b.text !== !!b.file_base64, "send either text or file_base64"),
@@ -177,6 +178,12 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
     reply.header("cache-control", "no-store");
     return side().paidAudit({ document: b.text !== undefined ? Buffer.from(b.text, "utf8") : Buffer.from(b.file_base64!, "base64"), currency: b.currency,
       paymentHash: h === undefined ? undefined : parse(schemas.hashParam, { hash: h }).hash, address: clientAddress(req.headers["x-forwarded-for"], req.ip) });
+  });
+  // Sign in with the passkey that accepted the agreements, to see them on another phone.
+  app.post(`${P}/sign-in/message`, { preHandler: auth("public") }, async () => svc.signInText());
+  app.post(`${P}/sign-in`, { preHandler: auth("public") }, async (req, reply) => {
+    const b = parse(schemas.signIn, req.body); reply.header("cache-control", "no-store");
+    return svc.signIn({ message: b.message, signature: b.signature, identity: b.identity, signType: b.sign_type });
   });
   /** The phone's private address on the watchtower (infra/access/watchgate.mjs). */
   app.get(`${P}/agreements/:id/watchtower`, { preHandler: auth("buyer") }, async (req, reply) => {

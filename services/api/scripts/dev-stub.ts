@@ -34,7 +34,7 @@ for (const [name, asset, days, cool, pay] of [["bike", "bike", 7, 0, 3], ["solar
   const i = await svc.requestInvoice(a.id, pay, "normal"); inv.set(i.payment_hash, cool ? "Received" : "Paid"); await svc.tick();
   out[name] = `/a/${a.id}#k=${m.buyerToken}`;
 }
-// Demos made from the home page are accepted at once here: JoyID only works against the real server.
-setInterval(() => { for (const a of store.all()) if (a.demo && !a.acceptance) { a.acceptance = { address: "ckt1-local", message: "", signature: "", identity: "", signType: "local", at: new Date(Date.now() - 2 * 86_400_000).toISOString() }; a.buyerPubkey = "02" + "11".repeat(32); } void svc.tick(); }, 2000);
+// Demos made from the home page are accepted at once here, unless REAL_ACCEPT is set (then sign with the local stand-in key).
+if (!process.env.REAL_ACCEPT) setInterval(() => { for (const a of store.all()) if (a.demo && !a.acceptance) { a.acceptance = { address: "ckt1-local", message: "", signature: "", identity: "", signType: "local", at: new Date(Date.now() - 2 * 86_400_000).toISOString() }; a.buyerPubkey = "02" + "11".repeat(32); } void svc.tick(); }, 2000);
 await app.listen({ port: 8840, host: "127.0.0.1" });
 console.log(JSON.stringify({ ready: true, ...out }));
