@@ -46,7 +46,7 @@ check(`3 days paid in tNGN (50%): ${half ? "Protected" : "not yet Protected"}, s
 await pay(4);
 const t = await until("title released", async () => { const x = (await must("GET", `${A}/onchain`)).title; return x?.release_tx ? x : null; }, 300_000);
 const tx = await until("release tx", async () => client.getTransaction(t.release_tx));
-check("all 7 days paid: title and deposit released to the buyer", tx.transaction.outputs.every((o) => o.lock.eq(lock)), EXPLORER + t.release_tx);
+check("all 7 days paid: title and deposit released to the buyer", tx.transaction.outputs.slice(0, 2).every((o) => o.lock.eq(lock)), EXPLORER + t.release_tx);
 const rc = await must("GET", `${A}/receipts`, T);
 const lv = await verifyReceiptLog(rc.log, ag.lenderCkbPubkey, d.id, rc.log_head);
 check("signed receipt log verifies: deposit, 2 attempts, 2 payments", lv.ok && lv.units === 7 && rc.log.length === 5, rc.log.map((e: { type: string }) => e.type).join(","));

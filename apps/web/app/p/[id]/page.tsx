@@ -21,10 +21,13 @@ export default function AssetPage({ params }: { params: Promise<{ id: string }> 
         const [{ ccc }, ckb] = await Promise.all([import("@ckb-ccc/core"), import("@titlo/ckb")]);
         const client = new ccc.ClientPublicTestnet();
         const rec = pr ? await ckb.readRecord(client, pr) : null;
-        const b = rec?.record as unknown as { j?: number; x_j?: string } | undefined;
-        const v = await ckb.verifyReceipt(client, { agreementTx: ag, link: b?.x_j ?? x.x0, j: b?.j ?? 0, ...(pr ? { protectedTx: pr } : {}) });
+        const b = rec?.record as unknown as { j?: number; x_j?: string; commitment?: string } | undefined;
+        const v = await ckb.verifyReceipt(client, { agreementTx: ag, link: b?.x_j ?? x.x0, j: b?.x_j ? b.j ?? 0 : 0, ...(pr ? { protectedTx: pr } : {}) });
         if (v.agreement_id !== x.id || !v.lender_sig_valid) setCheck({ ok: false, text: "The agreement on CKB does not match this page." });
         else if (!pr) setCheck({ ok: true, text: "Agreement found on CKB, signed by the lender. No Protected record yet." });
+        else if (v.protected_record?.private) setCheck(v.protected_record.statement_valid && v.protected_record.sig_valid
+          ? { ok: true, text: `Protected record found on CKB, signed by the lender: ${v.protected_record.units_credited} of ${v.n} days credited. The receipt itself stays private.` }
+          : { ok: false, text: "The Protected record on CKB did not pass the check." });
         else setCheck(v.protected_record?.link_valid && v.protected_record.sig_valid && v.protected_by_receipt
           ? { ok: true, text: `Protected record checked against CKB: at least ${money(v.total_paid_proven, v.currency)} was paid by day ${v.protected_record.j}.` }
           : { ok: false, text: "The Protected record on CKB did not pass the check." });

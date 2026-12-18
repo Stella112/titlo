@@ -49,12 +49,14 @@ export interface AnchorRec { j: number; salt: Hex32; commitment: Hex32; txHash: 
 export interface TitleRec {
   sporeId: string; mintTx: string; depositOutPoint: { txHash: string; index: number }; depositShannons: string;
   lockArgs: string; releaseTx?: string; releasedAt?: string;
+  /** 3 = titlo-lock v3 (C29); absent = the lock matching the agreement's chain version. */
+  lockVersion?: 3;
   /** Agreed return (titlo-lock path b): deposit to buyer, title back to lender. */
   returnRelease?: { buyerCell?: { txHash: string; index: number }; fundTx?: string; fingerprint?: string; txHash?: string; at?: string };
   /** Token deposit held in the deposit cell (tNGN base units), for tNGN agreements. */
   depositUdt?: string;
 }
-export interface OnchainRec { agreementTx?: string; protectedTx?: string; anchors: AnchorRec[]; errors: string[]; title?: TitleRec; titleAttempts?: number; releaseAttempts?: number }
+export interface OnchainRec { agreementTx?: string; protectedTx?: string; /** Buyer and lender only. */ protectedSalt?: Hex32; anchors: AnchorRec[]; errors: string[]; title?: TitleRec; titleAttempts?: number; releaseAttempts?: number }
 
 export interface AgreementRec {
   id: Hex32;
@@ -72,6 +74,8 @@ export interface AgreementRec {
   buyerTokenHash?: Hex32; // SHA-256 of the per-agreement buyer bearer token (token itself is only in the share link)
   buyerAddress?: string;
   acceptance?: { address: string; message: string; signature: string; identity: string; signType: string; at: string };
+  /** Lender-signed completion authorisation, once every instalment is credited. */
+  completion?: import("@titlo/ckb").SignedCompletion;
   nodeFunding?: { address: string; amount: string; txHash: string; at: string; tngnUnits?: string };
   lenderPubkey: string;
   lenderCkbPubkey: string;

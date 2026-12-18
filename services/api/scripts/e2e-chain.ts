@@ -66,11 +66,16 @@ for (const [k, h] of Object.entries(txs)) {
 }
 
 // 5. verifier on chain data only
-const v = await api("POST", "/verify/chain", undefined, { agreement_tx: agTx, link: receipt, j: 2, anchors: [{ tx: anchor.txHash, salt: anchor.salt }], protected_tx: protTx });
+const salt = (await api("GET", `/agreements/${ag.id}`, B)).onchain.protectedSalt;
+const v = await api("POST", "/verify/chain", undefined, { agreement_tx: agTx, link: receipt, j: 2, anchors: [{ tx: anchor.txHash, salt: anchor.salt }], protected_tx: protTx, protected_salt: salt });
 check("verifier: real receipt x_2 proven against on-chain x0, lender sig valid, Protected by receipt",
   v.lender_sig_valid && v.receipt_valid && v.units_proven === 2 && v.protected_by_receipt === true, `total_paid_proven=${v.total_paid_proven} hp=${v.hp_price} threshold=${v.threshold}`);
 check("verifier: anchor commitment SHA256(x_2||salt) matches on-chain anchor", v.anchors[0]?.commitment_matches === true && v.anchors[0]?.sig_valid);
-check("verifier: protected record link verifies against x0", v.protected_record?.link_valid === true && v.protected_record?.j === 2);
+check("verifier: Protected record matches the receipt only with the buyer's salt; its signed statement stands alone", v.protected_record?.link_valid === true && v.protected_record?.statement_valid === true && v.protected_record?.units_credited === 2);
+const raw = JSON.stringify((await readRecord(client, protTx, lenderPubkey))!.record);
+check("Protected record on CKB does not contain the receipt or the salt", !raw.includes(receipt.slice(2)) && !raw.includes(salt.slice(2)) && raw.includes("commitment"));
+const noSalt = await api("POST", "/verify/chain", undefined, { agreement_tx: agTx, link: receipt, j: 2, protected_tx: protTx });
+check("without the salt nobody can tie the record to a receipt", noSalt.protected_record?.link_valid === false && noSalt.protected_record?.statement_valid === true);
 
 // 6. tamper cases
 const vj = await api("POST", "/verify/chain", undefined, { agreement_tx: agTx, link: receipt, j: 3 });

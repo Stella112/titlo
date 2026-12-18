@@ -40,7 +40,8 @@ A Spore title is a digital record and evidence. It is **not** a registered vehic
 - **Masked invoices:** the invoice carries the chain value hidden by a fresh number, so an unpaid invoice reveals nothing.
 - **Holds:** conditional payments use hold invoices with their own random hash. They never touch the chain.
 - **Receipt log:** the lender signs every event and links it to the one before, so a removed or changed entry shows.
-- **titlo-lock (Rust):** releases the title and deposit only for the final chain value, only to the buyer, and only with the same Spore and the full deposit.
+- **titlo-lock (Rust):** releases the title and deposit only to the buyer, with the final receipt and the lender's signature. If the lender is silent, the buyer can release them after a waiting time, in which the lender can object only with a signed public record. The lender has no way to take them back alone.
+- **Check before paying:** the buyer's phone compares every invoice with the lender-signed agreement on CKB and refuses a swapped one.
 - **tNGN (testnet):** our own test token (xUDT), paid over Fiber token channels.
 
 ## Implemented, tested, simulated, roadmap
@@ -49,13 +50,14 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 
 | | What |
 |---|---|
-| **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Solar codes. |
+| **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release, with and without the lender. Swapped invoices refused before payment. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Solar codes. |
 | **Tested in a desktop browser, not on a phone** | Payment from the Fiber node inside the page, in CKB and tNGN. Channel funded from the buyer's own wallet (a test key stood in for JoyID). Backup and restore with a passphrase. Taking money out of a channel and reopening. Lender, union, investor and asset pages. |
 | **Implemented, not fully tested** | JoyID on a phone. Getting money back from an old channel after losing the phone (closing is tested, the final claim is not). Passkey-protected key and restore on a second phone. Read aloud in each language. |
 | **Simulated** | Bike controller, solar device, payment agent and cash. |
-| **Roadmap** | Real naira, physical devices, other sectors, mainnet. |
+| **Roadmap** | A separate watchtower for phone nodes, access tokens on the node RPC, real naira, physical devices, other sectors, mainnet. |
 
 **Limits to know**
+- A phone that stays offline is not protected: Fiber's watchtower runs inside the page and works only while it is open.
 - Refunds after settlement are voluntary payments by the lender. Nothing guarantees them.
 - The Hire-Purchase Act wording and thresholds have not been checked by a lawyer. Documents are drafts, not legal advice.
 - The Pidgin, Yoruba and Hausa texts have not been checked by a native speaker.
@@ -89,5 +91,5 @@ Running the full system needs three Fiber v0.10.1 nodes. Configuration is in `in
 | `services/api` | REST API, lender logic, AI, webhooks, live tests (`scripts/e2e-*.ts`) |
 | `services/mcp` | MCP server with 16 tools |
 | `packages/core`, `packages/ckb`, `packages/fiber` | Hash chain, CKB records, typed Fiber client |
-| `contracts/titlo-lock` | CKB lock script for the title and deposit |
+| `contracts/titlo-lock-v3` | CKB lock script for the title and deposit |
 | `docs` | [Status](docs/status.md), [evidence log](docs/build-log.md), [API](docs/api.md), [MCP](docs/mcp.md), [quick start](docs/quickstart.md), [demo script](docs/demo-script.md) |

@@ -1131,3 +1131,37 @@ E2E RESULT: PASS
 - Public pages answer 200; `/a/<id>/pay` is isolated and `/sign` is not, as intended. The files served are identical to the local build (same build id and hash).
 - **Found while checking:** the demo button refused visitors ("the testnet wallet needs a top-up") with 43,497 CKB free. It reserved the full 6,000 CKB for an accepted demo whose cells were already paid for. It now reserves half for those. `demo-limits-test` and `demo-route-test` pass.
 - With the 20,000 CKB margin there is room for **one** more demo until the lender wallet is topped up (faucet, Maris).
+
+## Corrections C19 to C33 ("full description", new prompt and v4 description), 2026-12-18
+
+**Plan:** check C19 to C33 against the code, build what is missing, test on testnet, deploy. Gate: lock v3 on testnet on both release paths; live tests pass on the deployed version.
+
+**titlo-lock v3 (C29), code cell tx `0xe19accc3bf852102e8a32f053b70a0e3704902e22c183d1f3d4e644d27dc1ab3`, code hash `0xfe21ddd7ac9314e6d7c56d8dd656a50d5a2f0c8925dd23a2ba856122138378a1`**
+- ckb-debugger: 49/49. Cycles: 187,320 (30 days), 1.64M (365), 6.40M (1,460).
+- Testnet, lender signs: release `0x678300ccab3c9e25f32183ecc2c5e8271a780b574277ef22d72e511e9fa4e9d6`. CKB refused an early receipt (12), outputs to the lender (13), and the final receipt without the lender's signature (14).
+- Testnet, lender silent: started by the buyer `0x8af5229ebcab3b049cd8cd01d58a6646fc897b13da8f367f8d0d2f0ca294e70a`; blocked by a published record of 2 of 3 days `0x2f63dbf937eec37d562a1efec7bd52424d8e14b5e8fb84027ebc0cfe003546f1`; finished with no signature after the window `0x922200c406e314305a0a118affe75c32a9a8aa2c4d1936b44a247969f8fd4938`. CKB refused a challenge admitting all days (23) and a finish before the window ended (`Immature`).
+- The lender can no longer take a title back alone. Titles created earlier keep their old lock.
+- **Limit:** a challenge is the lender's own signed statement. It cannot be false without leaving public, signed evidence, but the script cannot tell whether it is true.
+
+**Corrections**
+- C29 says 14 days for the window. We use 60 blocks on testnet (about 10 minutes) so that it can be shown.
+- C1's tag stays `TITLO/chain/v2` (approved earlier).
+- `parse_invoice` in v0.10.1 already refuses an invoice whose signature does not match its payee key, so the app adds the comparison with the key on CKB.
+- The public `/onchain` route returned the salts of progress anchors. A salt alone reveals no receipt, but it is private now.
+
+**Numbers used (C20):** a hold is decided within 24 h at most; the payment itself lasts 72 h; Fiber's force-close margin is 160 min.
+
+**Not built (C19, C21, C25):** a separate watchtower for browser nodes, and access tokens on the Fiber RPC. The RPC listens on 127.0.0.1 only. Browser nodes use Fiber's built-in watchtower, which works only while the page is open.
+
+**Deployed 14:12 UTC, tested live on the deployed version:**
+- `pitch-demos.ts` PASS 14:16:13, agreement `0xdfa8d305a5ea2564cffff6323b091458ee79babab548ad6c24dbbc7a774d2b5a`: an unpaid invoice proves nothing at 31 positions; an expired invoice is refused ("invoice is expired") and retried with a new hash; 5 held payments cancelled with the exact balance back; a swapped invoice with the same words and amount refused ("it pays someone other than your lender").
+- `e2e-tngn` PASS 14:15:48, first product title on lock v3, release `0x2042682f9d1c46c413cd3f0c3699ed7aa84e17c966f2e3dc51f2678bb842dc2f`, about 30 s after the last payment.
+
+**Measured (14:16 UTC, testnet, 100 ms polling):**
+| What | Median | Range | Runs |
+|---|---|---|---|
+| Payment buyer to hub to lender, sent to receipt in hand | 215 ms | 213 to 321 ms | 10 |
+| Cancelling a held payment to the exact balance back on the payer's node | 221 ms | 220 to 222 ms | 5 |
+| Checking a receipt against CKB testnet | 156 ms | 155 to 166 ms | 5 |
+
+All three Fiber nodes run on one server, so these times leave out real network distance. A phone will be slower.

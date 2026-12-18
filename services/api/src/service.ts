@@ -2,10 +2,10 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import {
   maskLink, nonceTag, accessUntil, applyCredit, applyPaid, chainInvoiceParams, chainRoot, holdInvoiceParams, linkAt, markIssued, minUnits, newChainState,
   planHold, planInvoice, priceFor, reconcile, sha256, sha256Bytes, toHex32, bytesToHex, type Hex32, type InvoicePlan, type LedgerEntry,
-  MAX_FINAL_EXPIRY_DELTA_MS, MIN_FINAL_EXPIRY_DELTA_MS,
+  MAX_FINAL_EXPIRY_DELTA_MS, MIN_FINAL_EXPIRY_DELTA_MS, TERMS_VERSION,
 } from "@titlo/core";
 import { FiberClient, FiberRpcError, channelStateName, type Hex } from "@titlo/fiber";
-import { closeMessage, allocate, receiptHash, signReceiptEvent, type ReceiptEvent, anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
+import { buildChallenge, buildComplete, findTitleTx, signCompletion, titleState, titloLockV3Args, type SignedCompletion, closeMessage, allocate, receiptHash, signReceiptEvent, type ReceiptEvent, anchorCommitment, signCredential, acceptanceMessage, buildCoRelease, ccc, coReleaseFingerprint, mintTitle, readRecord, relativeBlocks, releaseTitle, signDayPass, signStatement, titloLockArgs, titloLockScript, type LockDeployment, verifyReceipt, VerifyError, waitCommitted, writeRecord, EXPLORER, type AgreementBody, type BodyByKind, type RecordKind } from "@titlo/ckb";
 import { s6Statement, s92Refund, s9Status, verifyLink, type StatementInput } from "@titlo/core";
 import { ApiError } from "./errors.js";
 import { enterCode, issueCode, newPaygo, paygoKey } from "./paygo.js";
@@ -26,13 +26,17 @@ const DAY_MS = 86_400_000;
 const COOLING_HOLD_MARGIN_MS = 12 * 3600 * 1000;
 /** Deposit cell for a token deposit: titlo-lock + xUDT type + 16-byte amount = 234 bytes occupied. */
 const TOKEN_DEPOSIT_CELL = 240n * 100_000_000n;
-/** Lender reclaim path (c) opens ~30 days (259,200 blocks) after the cells were created. */
+/** Old locks only (v1, v2): lender reclaim ~30 days (259,200 blocks) after the cells were created. Lock v3 has no such path. */
 const TITLE_TIMEOUT = relativeBlocks(259_200n);
+/** Lock v3 challenge window (C29): minutes on testnet so it can be shown; a real deployment would use about 14 days. */
+const CHALLENGE_WINDOW_BLOCKS = BigInt(process.env.TITLO_CHALLENGE_BLOCKS || 60);
 const hexUtf8 = (s: string) => ("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex;
 
-/** Normal invoices: pay within 10 min. Holds: 24 h final TLC delta (Correction 1/6). */
+/** Normal invoices: pay within 10 min. Holds: see below. */
 const NORMAL_INVOICE_EXPIRY_S = 3600; // long enough for a relative or agent to pay it; a new invoice cancels the old one
-const HOLD_FINAL_EXPIRY_DELTA_MS = 24 * 3600 * 1000;
+/** C20: the hold is decided within 24 h at most, and the payment itself expires 72 h after it is sent, so Fiber's own
+ *  force-close margin (160 min before expiry) is never reached by a decided hold. */
+const HOLD_FINAL_EXPIRY_DELTA_MS = 72 * 3600 * 1000;
 const MAX_FEE = 10_000_000n; // 0.1 CKB routing fee cap
 
 export interface CreateAgreementInput {
@@ -119,6 +123,8 @@ export class TitloService {
   titleLock?: LockDeployment;
   /** titlo-lock v2 (security review): used for agreements with chainVersion 2. */
   titleLockV2?: LockDeployment;
+  /** titlo-lock v3 (C29): used for every title minted from 18 Dec 2026, 14:30 UTC. */
+  titleLockV3?: LockDeployment;
 
   /** Serialise CKB txs from the single lender wallet (avoid double-spending the same input); retry once. */
   private chainTask<T>(label: string, fn: () => Promise<T>): Promise<T> {
@@ -141,10 +147,12 @@ export class TitloService {
   /** Chain version of an agreement: 2 (domain-separated) for everything created after the security review. */
   ver(a: AgreementRec): 1 | 2 { return a.chainVersion ?? 1; }
   /** titlo-lock deployment matching the agreement's chain version (v2 lock checks the tagged chain + per-cell outputs). */
-  lockFor(a: AgreementRec): LockDeployment | undefined { return this.ver(a) === 2 ? this.titleLockV2 : this.titleLock; }
+  lockFor(a: AgreementRec): LockDeployment | undefined { return this.lockV3(a) ? this.titleLockV3 : this.ver(a) === 2 ? this.titleLockV2 : this.titleLock; }
+  private lockV3(a: AgreementRec) { return a.onchain.title ? a.onchain.title.lockVersion === 3 : this.ver(a) === 2 && !!this.titleLockV3; }
 
   private async titleLockScript(a: AgreementRec) {
     const lender = (await this.ckb.getRecommendedAddressObj()).script;
+    if (this.lockV3(a)) return titloLockScript(this.titleLockV3!, titloLockV3Args({ x0: a.x0, n: a.n, buyerLockHash: a.buyerLockHash, lenderLockHash: lender.hash(), windowBlocks: CHALLENGE_WINDOW_BLOCKS }));
     const args = titloLockArgs({ x0: a.x0, n: a.n, buyerLockHash: a.buyerLockHash, lenderLockHash: lender.hash(), timeoutSince: TITLE_TIMEOUT });
     return titloLockScript(this.lockFor(a)!, args);
   }
@@ -214,7 +222,7 @@ export class TitloService {
       const days = [...a.invoices.filter((x) => x.cooling && x.state === "Received"), ...a.receipts].map((x) => ({ key: `pay:${x.paymentHash}`, units: x.units, at: "paidAt" in x ? x.paidAt : x.receivedAt ?? now() })).sort((x, y) => x.at.localeCompare(y.at));
       if (!a.returnedAt) for (const d of days) issueCode(s, k, { key: d.key, kind: "add_days", days: d.units, at: d.at });
       if (a.returnedAt) issueCode(s, k, { key: "return", kind: "lock", at: a.returnedAt });
-      else if (this.unitsCredited(a) === a.n) issueCode(s, k, { key: "complete", kind: "unlock_forever", at: now() });
+      else if (await this.completion(a)) issueCode(s, k, { key: "complete", kind: "unlock_forever", at: now() });
       if (s.codes.length !== n) await this.store.save();
     });
   }
@@ -256,9 +264,9 @@ export class TitloService {
   }
 
   /** Buyer: the latest device-access credential. */
-  credential(id: string) {
+  async credential(id: string) {
     const a = this.must(id);
-    return { credential: a.access?.credential ?? null, units_credited: this.unitsCredited(a) };
+    return { credential: a.access?.credential ?? null, units_credited: this.unitsCredited(a), completion: await this.completion(a) };
   }
 
   /** Mint the title Spore + deposit cell under titlo-lock once the buyer has accepted (CLAUDE.md 6.3). Idempotent. */
@@ -266,7 +274,7 @@ export class TitloService {
     if (!this.lockFor(a) || a.returnedAt || a.onchain.title || !a.buyerAddress || !a.onchain.agreementTx || (a.onchain.titleAttempts ?? 0) >= 3) return;
     a.onchain.titleAttempts = (a.onchain.titleAttempts ?? 0) + 1;
     await this.store.save();
-    const lock = await this.titleLockScript(a);
+    const v3 = this.lockV3(a), lock = await this.titleLockScript(a);
     // CKB agreement: the deposit cell holds max(deposit, 160 CKB). tNGN agreement: it holds the tNGN deposit as an
     // xUDT amount (minted by the lender = issuer, owner mode) in a 240 CKB cell.
     const udt = this.udtOf(a);
@@ -276,7 +284,7 @@ export class TitloService {
         titlo: "title", v: 1, network: "testnet", agreement_id: a.id, asset_type: a.assetType, asset: a.assetDescription, n: a.n, agreement_tx: a.onchain.agreementTx,
         ...(udt ? { currency: "tNGN" } : {}),
       }, ...(udt ? { depositUdt: { type: { codeHash: udt.code_hash, hashType: udt.hash_type, args: udt.args }, amount: BigInt(a.deposit) } } : {}) }));
-      a.onchain.title = { sporeId: m.sporeId, mintTx: m.txHash, depositOutPoint: { txHash: m.depositOutPoint.txHash, index: 0 }, depositShannons: deposit.toString(), lockArgs: lock.args, ...(udt ? { depositUdt: a.deposit } : {}) };
+      a.onchain.title = { sporeId: m.sporeId, mintTx: m.txHash, depositOutPoint: { txHash: m.depositOutPoint.txHash, index: 0 }, depositShannons: deposit.toString(), lockArgs: lock.args, ...(v3 ? { lockVersion: 3 as const } : {}), ...(udt ? { depositUdt: a.deposit } : {}) };
     } catch (e) { a.onchain.errors.push(`${now()} mint title: ${(e as Error).message.slice(0, 200)}`); }
     await this.store.save();
   }
@@ -294,7 +302,13 @@ export class TitloService {
     // Check off-chain first so bad links never reach the chain (titlo-lock would reject them anyway).
     if (link && !(await verifyLink(link, a.n, a.x0, { n: a.n, version: this.ver(a) }))) throw new ApiError("invalid_input", `not the final receipt: hashing it ${a.n} times does not give x0`);
     let r: { txHash: string };
-    try { r = await this.chainTask("release title", () => releaseTitle(this.ckb.client, { deployment: this.lockFor(a)!, sporeId: t.sporeId, depositOutPoint: t.depositOutPoint, link: xN, to })); }
+    // Lock v3: our signature on this transaction is the completion authorisation, so the reconciled ledger decides, not the receipt.
+    if (t.lockVersion === 3 && !(await this.completion(a))) throw new ApiError("invalid_input", "the ledger does not show every instalment paid", { credited: this.unitsCredited(a), n: a.n });
+    try { r = t.lockVersion === 3 ? await this.chainTask("release title", async () => {
+      const txHash = await this.ckb.sendTransaction(await buildComplete(this.ckb, { deployment: this.lockFor(a)!, sporeId: t.sporeId, depositOutPoint: t.depositOutPoint }, { link: xN, to }));
+      await waitCommitted(this.ckb.client, txHash, 300_000);
+      return { txHash };
+    }) : await this.chainTask("release title", () => releaseTitle(this.ckb.client, { deployment: this.lockFor(a)!, sporeId: t.sporeId, depositOutPoint: t.depositOutPoint, link: xN, to })); }
     catch (e) { throw new ApiError("invalid_input", "release rejected by CKB (titlo-lock): wrong receipt or already spent", { cause: (e as Error).message.slice(0, 300) }); }
     t.releaseTx = r.txHash; t.releasedAt = now();
     await this.store.save();
@@ -302,7 +316,45 @@ export class TitloService {
     return { release_tx: r.txHash, explorer: EXPLORER + r.txHash, already: false };
   }
 
+  /** Signed once the reconciled ledger shows every instalment paid and the product was not returned (C29, C31). */
+  private async completion(a: AgreementRec): Promise<SignedCompletion | null> {
+    if (a.returnedAt || this.unitsCredited(a) !== a.n) return null;
+    if (!a.completion) {
+      a.completion = await signCompletion(this.ckb, { v: "titlo-completion-v1", agreement_id: a.id, units_credited: a.n, n: a.n, open_disputes: 0, issued_at: Date.now() });
+      await this.store.save();
+    }
+    return a.completion;
+  }
+
+  /**
+   * Lock v3, buyer-started release: CKB is the judge, we only follow it. If the ledger shows unpaid days (a refund
+   * after the final receipt), answer with a public challenge record; otherwise let the window run out.
+   */
+  private async watchPending(a: AgreementRec) {
+    const t = a.onchain.title;
+    if (!t || t.lockVersion !== 3 || t.releaseTx || t.returnRelease?.txHash || a.chain.last < a.n || Date.now() - (this.pendingSeen.get(a.id) ?? 0) < 60_000) return;
+    this.pendingSeen.set(a.id, Date.now());
+    const s = await titleState(this.ckb.client, this.titleLockV3!, t.sporeId, a.buyerLockHash);
+    if (s.state === "pending" && this.unitsCredited(a) < a.n) {
+      const log = await this.syncLog(a), g = { deployment: this.titleLockV3!, sporeId: t.sporeId, depositOutPoint: s.depositOutPoint! };
+      const h = await this.chainTask("challenge release", async () => {
+        const txHash = await this.ckb.sendTransaction(await buildChallenge(this.ckb, g, this.unitsCredited(a), log.length ? await receiptHash(log[log.length - 1]!) : ZERO32));
+        await waitCommitted(this.ckb.client, txHash, 300_000);
+        return txHash;
+      });
+      t.depositOutPoint = { txHash: h, index: 1 };
+      await this.store.save();
+    } else if (s.state === "buyer") {
+      const c = await findTitleTx(this.ckb.client, t.sporeId);
+      t.releaseTx = c ?? "0x"; t.releasedAt = now();
+      await this.store.save();
+      this.emit("title.released", a, { spore_id: t.sporeId, release_tx: t.releaseTx, buyer_address: a.buyerAddress, mode: "challenge window ended" });
+    }
+  }
+  private pendingSeen = new Map<string, number>();
+
   private async maybeReleaseTitle(a: AgreementRec) {
+    await this.watchPending(a);
     const t = a.onchain.title;
     if (!t || t.releaseTx || a.returnedAt || this.unitsCredited(a) < a.n || (a.onchain.releaseAttempts ?? 0) >= 3) return;
     a.onchain.releaseAttempts = (a.onchain.releaseAttempts ?? 0) + 1;
@@ -648,7 +700,7 @@ export class TitloService {
       if (!conditional) normalPreimage = await linkAt(seed, a.id, a.n, plan.preimageIndex, 1);
     }
     const amount = priceFor(plan.units, BigInt(a.unitPrice));
-    const description = `Titlo ${a.assetType} ${a.id.slice(0, 10)} units ${plan.preimageIndex - plan.units + 1}-${plan.preimageIndex} (testnet)${nonce ? ` ${nonceTag(nonce)}` : ""}`;
+    const description = `Titlo ${a.assetType} ${a.id.slice(0, 10)} units ${plan.preimageIndex - plan.units + 1}-${plan.preimageIndex} (testnet) ${TERMS_VERSION}${nonce ? ` ${nonceTag(nonce)}` : ""}`;
     const t0 = Date.now();
     const coolDeadline = this.coolingEnd(a) + COOLING_HOLD_MARGIN_MS;
     const params = cooling
@@ -683,6 +735,31 @@ export class TitloService {
       expires_at: rec.expiresAt, hold_deadline: rec.holdDeadline, network: "testnet",
       ...(cooling ? { cooling_off: true, cooling_off_ends_at: new Date(this.coolingEnd(a)).toISOString() } : {}),
     };
+  }
+
+  /**
+   * Lender: what could go wrong in our channels (C26, C32). 125 payments in flight is Fiber's ceiling, not usable room:
+   * what matters is which way the money sits and how close a held payment is to the point where nodes force-close.
+   */
+  async channelRisk() {
+    const { channels } = await this.fiber.listChannels({});
+    const t = Date.now(), HOUR = 3_600_000, GUARD = MIN_FINAL_EXPIRY_DELTA_MS;
+    const open = channels.filter((c) => /^channel_?ready$/i.test(channelStateName(c.state))).map((c) => {
+      const live = c.pending_tlcs.filter((x) => !/RemoveAckConfirmed|RemovedConfirmed/.test(JSON.stringify(x.status)));
+      const value = live.reduce((s, x) => s + BigInt(x.amount), 0n), soonest = live.length ? Math.min(...live.map((x) => Number(BigInt(x.expiry)))) : null;
+      const token = !!c.funding_udt_type_script, can_send = BigInt(c.local_balance), can_receive = BigInt(c.remote_balance), total = can_send + can_receive;
+      const warnings: string[] = [];
+      if (c.enabled === false) warnings.push("the channel is switched off");
+      if (total > 0n && can_receive * 10n < total) warnings.push("little room left to receive payments");
+      if (total > 0n && can_send * 20n < total) warnings.push("little money on our side for refunds and rebates");
+      if (soonest !== null && soonest - t < GUARD + 12 * HOUR) warnings.push(soonest - t < GUARD + HOUR ? "a held payment is about to expire: settle or give it back now" : "a held payment expires soon");
+      if (live.length > 60) warnings.push("many payments are held at once");
+      return { channel_id: c.channel_id, currency: token ? "tNGN" : "CKB", can_receive: can_receive.toString(), can_send: can_send.toString(), held_payments: live.length, held_ceiling: 125, held_value: value.toString(),
+        soonest_expiry: soonest ? new Date(soonest).toISOString() : null, warnings };
+    });
+    const undecided = this.store.all().flatMap((a) => a.invoices.filter((x) => x.kind === "hold" && x.state === "Received").map((x) => ({ agreement_id: a.id, day: x.preimageIndex, amount: x.amount, currency: a.currency ?? "CKB", decide_by: x.holdDeadline ?? null })));
+    return { checked_at: now(), channels: open, undecided_holds: undecided.sort((x, y) => (x.decide_by ?? "").localeCompare(y.decide_by ?? "")),
+      policy: { hold_decision_hours_max: 24, payment_expiry_hours: HOLD_FINAL_EXPIRY_DELTA_MS / HOUR, force_close_margin_minutes: GUARD / 60_000 } };
   }
 
   private findHold(a: AgreementRec, day: number) {
@@ -848,7 +925,9 @@ export class TitloService {
   /** Keysend to the buyer's registered Fiber node with Titlo custom_records; waits up to 60 s for a final status. */
   private async keysendToBuyer(a: AgreementRec, amount: bigint, tag: string) {
     if (!a.buyerPubkey) throw new ApiError("invalid_input", "buyer Fiber node not registered yet (POST /agreements/{id}/node)");
-    const records: Record<Hex, Hex> = { "0x1": hexUtf8("titlo"), "0x2": a.id, "0x3": hexUtf8(tag.slice(0, 64)) };
+    // C23: 1 = agreement id, 2 = event type, 3 = receipt sequence (u64, big-endian), 4 = reason code.
+    const [event, reason = ""] = tag.split(/:(.*)/s);
+    const records: Record<Hex, Hex> = { "0x1": a.id, "0x2": hexUtf8(event === "return" ? "refund" : event!), "0x3": `0x${((a.log?.length ?? 0) + 1).toString(16).padStart(16, "0")}`, "0x4": hexUtf8(reason.slice(0, 64)) };
     const udt = this.udtOf(a);
     // Routing-fee cap: 0.1 CKB, or 5 tNGN for token payments.
     const maxFee = udt ? 500n : MAX_FEE;
@@ -1012,8 +1091,11 @@ export class TitloService {
   private async maybeProtect(a: AgreementRec) {
     if (a.onchain.protectedTx || a.chain.last < 1 || !this.status(a.id).protected_by_receipts) return;
     const j = a.chain.last;
-    const w = await this.chainWrite("protected", { agreement_id: a.id, j, x_j: await linkAt(this.seed(a), a.id, a.n, j, this.ver(a)), threshold: `${a.threshold.num}/${a.threshold.den}` });
-    a.onchain.protectedTx = w.txHash;
+    // The receipt stays private (C30): only a salted commitment and the lender-signed reconciled figure go on CKB.
+    const salt = bytesToHex(randomBytes(32)) as Hex32, link = await linkAt(this.seed(a), a.id, a.n, j, this.ver(a));
+    const commitment = this.ver(a) === 2 ? await anchorCommitment(link, salt, 2) : await commit(link, salt);
+    const w = await this.chainWrite("protected", { agreement_id: a.id, j, commitment, units_credited: this.unitsCredited(a), terms: TERMS_VERSION, at: now(), threshold: `${a.threshold.num}/${a.threshold.den}` });
+    a.onchain.protectedTx = w.txHash; a.onchain.protectedSalt = salt;
     await this.store.save();
     this.emit("protected.reached", a, { j, threshold: `${a.threshold.num}/${a.threshold.den}`, protected_tx: w.txHash });
   }
@@ -1024,8 +1106,8 @@ export class TitloService {
       agreement_tx: a.onchain.agreementTx ?? null, protected_tx: a.onchain.protectedTx ?? null,
       title: a.onchain.title ? { spore_id: a.onchain.title.sporeId, mint_tx: a.onchain.title.mintTx, deposit_shannons: a.onchain.title.depositShannons, deposit_tngn_units: a.onchain.title.depositUdt ?? null,
         held_by: a.onchain.title.releaseTx ? "buyer" : "titlo-lock", release_tx: a.onchain.title.releaseTx ?? null, released_at: a.onchain.title.releasedAt ?? null,
-        lock_code_hash: this.lockFor(a)?.codeHash ?? null, lock_code_tx: this.lockFor(a)?.txHash ?? null } : null,
-      anchors: a.onchain.anchors, tenders: a.tenders.map((t) => ({ id: t.id, tx: t.txHash ?? null })),
+        lock_version: a.onchain.title.lockVersion ?? this.ver(a), deposit_out_point: a.onchain.title.depositOutPoint, lock_code_hash: this.lockFor(a)?.codeHash ?? null, lock_code_tx: this.lockFor(a)?.txHash ?? null } : null,
+      anchors: a.onchain.anchors.map(({ salt: _private, ...x }) => x), tenders: a.tenders.map((t) => ({ id: t.id, tx: t.txHash ?? null })),
       returns: a.returns.map((r) => ({ id: r.id, tx: r.txHash ?? null })), explorer_base: "https://testnet.explorer.nervos.org/transaction/",
     };
   }
@@ -1035,7 +1117,7 @@ export class TitloService {
    * checks the lender signature, then checks the receipt link against the on-chain x0 and optional anchors.
    */
   /** Chain-only verification (shared with the browser verifier): see @titlo/ckb verifyReceipt. */
-  async verifyOnchain(i: { agreementTx: string; link: Hex32; j: number; anchors?: { tx: string; salt: Hex32 }[]; protectedTx?: string }) {
+  async verifyOnchain(i: { agreementTx: string; link: Hex32; j: number; anchors?: { tx: string; salt: Hex32 }[]; protectedTx?: string; protectedSalt?: string }) {
     try { return await verifyReceipt(this.ckb.client, i); }
     catch (e) {
       if (e instanceof VerifyError) throw new ApiError(e.code, e.message);

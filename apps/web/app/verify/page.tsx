@@ -81,7 +81,7 @@ export default function VerifyPage() {
           {res.anchors.map((an) => (
             <div className="row" key={an.tx}><span>Anchor j={an.j ?? "?"}</span><span>{an.commitment_matches ? "matches" : "does not match"} · <a className="mono" href={EXPLORER_TX + an.tx} target="_blank" rel="noreferrer">{an.tx.slice(0, 10)}…</a></span></div>
           ))}
-          {res.protected_record && <div className="row"><span>Protected record j={res.protected_record.j}</span><span>{res.protected_record.link_valid ? "valid" : "invalid"} · <a className="mono" href={EXPLORER_TX + res.protected_record.tx} target="_blank" rel="noreferrer">{res.protected_record.tx.slice(0, 10)}…</a></span></div>}
+          {res.protected_record && <div className="row"><span>Protected record j={res.protected_record.j}</span><span>{res.protected_record.link_valid ? "valid" : res.protected_record.private && res.protected_record.statement_valid && res.protected_record.sig_valid ? "lender-signed statement valid" : "invalid"} · <a className="mono" href={EXPLORER_TX + res.protected_record.tx} target="_blank" rel="noreferrer">{res.protected_record.tx.slice(0, 10)}…</a></span></div>}
           <p className="muted">x0 (on-chain): <span className="mono">{res.x0}</span></p>
         </div>
       )}

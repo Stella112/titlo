@@ -22,6 +22,9 @@ if (existsSync(lockFile)) svc.titleLock = JSON.parse(readFileSync(lockFile, "utf
 // Security review: titlo-lock v2 (domain-separated chain, per-cell output checks) for v2 agreements.
 const lockFileV2 = process.env.TITLO_LOCK_V2_DEPLOYMENT ?? "/opt/titlo/data/titlo-lock-v2-deployment.json";
 if (existsSync(lockFileV2)) svc.titleLockV2 = JSON.parse(readFileSync(lockFileV2, "utf8"));
+// C29: titlo-lock v3 (completion authorisation, challenge window, no lender reclaim) for every new title.
+const lockFileV3 = process.env.TITLO_LOCK_V3_DEPLOYMENT || "/opt/titlo/data/titlo-lock-v3-deployment.json";
+if (existsSync(lockFileV3)) svc.titleLockV3 = JSON.parse(readFileSync(lockFileV3, "utf8"));
 // tNGN (testnet xUDT), issued in Phase 9 by packages/ckb/scripts/issue-tngn.ts.
 const tngnFile = process.env.TNGN_FILE ?? "/opt/titlo/data/tngn.json";
 if (existsSync(tngnFile)) svc.tngn = JSON.parse(readFileSync(tngnFile, "utf8")).script;

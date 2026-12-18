@@ -29,16 +29,21 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | History shared only by the buyer: a link that expires, totals or full receipts, can be withdrawn | Implemented, Tested live (`e2e-features.ts`) | `features-test.ts`. The link's token is stored only as a hash |
 | Signed receipt log: each entry signed by the lender, linked to the one before, with sequence, amount and allocation (C13) | Implemented, Tested | ckb vitest (18), `invoice-log-test.ts`. Checked in the buyer's browser. Maintenance and fee buckets exist but nothing uses them yet |
 | Protected threshold: 1/2; 3/5 for cars and motorbikes (C9) | Implemented, Tested | `demo-route-test.ts`. Bike agreements created before 11:52 UTC on 18 Dec carry 1/2 on CKB and cannot be changed |
+| Protected record keeps the receipt private: a salted hash and the lender-signed number of days (C30) | Implemented, Tested | `e2e-chain.ts`. Records made before this change contain the receipt and cannot be altered |
+| Invoice checked before paying: lender's node key from CKB, network, token, amount, days, time left, terms version, one-time code (C22, C28) | Implemented, Tested | core vitest, `pitch-demos.ts`. The payment page has a **Safety test** button that tries a swapped invoice |
+| Permanent unlock only with a lender-signed completion authorisation (C31) | Implemented, Tested | `completion.test.ts`, `e2e-title.ts` |
 | **Conditional payments and refunds** | | |
 | Hold invoice cancel → payer's funds released (no settlement happened) | Implemented, Tested | `e2e-live.ts`: buyer balance restored exactly |
 | Cooling-off window: payments held, return cancels all | Implemented, Tested | `e2e-cooling.ts` |
 | Refund **after** settlement | Implemented as a lender-initiated keysend; **not guaranteed** | Depends on the lender's node and liquidity. Nothing is collateralised for refunds; only the title deposit is locked |
 | Hold expiry → cancel (refund) by the lender tracker | Implemented | Relies on the lender's tracker. Fiber also fails the TLC at its expiry |
+| Channel-risk report for the lender: room, held money, time to expiry (C26, C32) | Implemented, Tested | `pitch-demos.ts`, `/lender` |
 | **On-chain records and title** | | |
 | Agreement / anchor / protected / refused-payment / return records as signed CKB data cells | Implemented, Tested | Phase 4 tx hashes |
-| Title Spore + deposit under titlo-lock v2: release only with x_N, to the buyer, same Spore identity and deposit | Implemented, Tested | ckb-debugger 28/28, including substitution and premature-release attacks. Live release on testnet `0x1f57b0d9…01ee` (v2 code cell `0x949ede12…453a`) |
+| Title record + deposit under titlo-lock v3 (C29): the lender signs the release, or the buyer releases alone after a waiting time | Implemented, Tested | ckb-debugger 49/49 and both paths on testnet (`0x678300cc…e9d6`, `0x922200c4…4938`), attacks refused by CKB. Agreements made before 18 Dec, 14:30 UTC keep lock v2. The waiting time is 60 blocks (about 10 minutes) on testnet |
+| The buyer's own button for that release | Implemented, not fully tested | The lock and transactions are tested; the button with JoyID is not. A lender can object only with a signed public record of unpaid days; the script cannot judge whether it is true |
 | Return: deposit back via lender + buyer co-sign (path b) | Implemented, Tested live with a test key, now signed in the separate tab | JoyID signing of this tx not yet verified |
-| Lender reclaim after timeout (path c) | Implemented, debugger-tested only | Not run on chain (30-day timelock) |
+| Lender taking a title back alone | Removed for new agreements (C29) | Older agreements still carry a 30-day reclaim path, never used |
 | **Statements and legal records** | | |
 | Statements of account (s.6 / s.9 / s.9(2) figures) | Implemented, Tested (arithmetic) | Lender-key-signed data summaries, **not** statutory notices. Statute wording not checked (UNVERIFIED) |
 | Refused-payment records (`/attempts`) | Implemented, Tested | The buyer's own declaration, written on CKB. Evidence of an attempt, not payment: it does not count toward Protected |
@@ -73,6 +78,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Bike never locks while moving (C15) | Simulated | Simulator has a ride/stop control |
 | Union and scheme totals (`/union`) | Implemented, Tested live (`e2e-features.ts`) | Totals only. The demo scheme is public; others need a key |
 | Payment agent (`/agent`) | Simulated; implemented, tested live (`e2e-features.ts`) | The cash is pretend; the payment uses Titlo's test node, for demo agreements only |
+| Separate watchtower for phone nodes (C19, C25); access tokens on the Fiber RPC (C21) | Roadmap (not built) | Phone nodes use Fiber's built-in watchtower, which works only while the page is open. **A phone that stays offline is not protected.** The RPC listens on 127.0.0.1 only |
 | Naira on-ramp, physical devices, other sectors, mainnet | Roadmap (not built) | |
 
 ## Corrected claims (security review)

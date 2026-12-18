@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { api, ckb, tngn, EXPLORER_TX } from "@/lib/api";
 
-type Title = { spore_id: string; mint_tx: string; deposit_shannons: string; deposit_tngn_units?: string | null; held_by: "titlo-lock" | "buyer"; release_tx: string | null; lock_code_tx: string | null } | null;
+type Title = { spore_id: string; mint_tx: string; deposit_shannons: string; deposit_tngn_units?: string | null; held_by: "titlo-lock" | "buyer"; release_tx: string | null; lock_code_tx: string | null; lock_version?: number } | null;
 
 /** Title Spore + deposit custody on CKB testnet (Phase 8, contracts/titlo-lock). */
 export function TitleCard({ id }: { id: string }) {
@@ -25,7 +25,7 @@ export function TitleCard({ id }: { id: string }) {
           <div className="row"><span>{t.held_by === "buyer" ? "Deposit returned" : "Deposit held"}</span><span>{t.deposit_tngn_units ? `${tngn(t.deposit_tngn_units)} (in a ${ckb(t.deposit_shannons)} cell)` : ckb(t.deposit_shannons)}</span></div>
           <div className="row"><span>Minted</span><a className="mono" href={EXPLORER_TX + t.mint_tx} target="_blank" rel="noreferrer">{t.mint_tx.slice(0, 12)}…</a></div>
           {t.release_tx && <div className="row"><span>Released</span><a className="mono" href={EXPLORER_TX + t.release_tx} target="_blank" rel="noreferrer">{t.release_tx.slice(0, 12)}…</a></div>}
-          <p className="muted">The lock script releases the title and deposit only to your address, and only with your final payment receipt. Nobody else can redirect them.</p>
+          <p className="muted">CKB releases both only to your address. {t.lock_version === 3 ? "It needs your final receipt and the lender's signature. If the lender does not answer, you can release them yourself after a waiting time. The lender cannot take them back alone." : "It needs your final payment receipt."}</p>
         </>
       )}
     </div>

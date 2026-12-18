@@ -55,6 +55,7 @@ const routes: Route[] = [
   { m: "get", p: "/portfolio/arrears", a: "lender", s: "Agreements behind schedule (?min_days=), grace requests to answer, and returns" },
   { m: "get", p: "/portfolio/export", a: "lender", s: "Portfolio with proofs (JSON, or CSV with ?format=csv)" },
   { m: "get", p: "/lender/usage", a: "lender", s: "Calling key's caps and today's usage" },
+  { m: "get", p: "/lender/channel-risk", a: "lender", s: "Channel room, held payments and how close they are to expiring (C26, C32)" },
   { m: "get", p: "/lender/audit", a: "lender", s: "Audit log of lender money actions (incl. refusals)" },
   { m: "post", p: "/webhooks", a: "lender", s: "Register an HMAC-signed webhook (secret returned once)", body: "webhook", ok: 201 },
   { m: "get", p: "/webhooks", a: "lender", s: "List webhooks and recent deliveries" },

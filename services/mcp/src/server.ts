@@ -53,13 +53,14 @@ export function buildServer(defaultToken?: string): McpServer {
       j: z.number().int().min(0).describe("Instalment link index of the receipt"),
       anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(),
       protected_tx: hex32.optional(),
+      protected_salt: hex32.optional().describe("Only the buyer has it: ties the private Protected record to this receipt"),
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
-  }, wrap(async (a: { agreement_tx?: string; agreement_id?: string; receipt: string; j: number; anchors?: { tx: string; salt: string }[]; protected_tx?: string }) => {
+  }, wrap(async (a: { agreement_tx?: string; agreement_id?: string; receipt: string; j: number; anchors?: { tx: string; salt: string }[]; protected_tx?: string; protected_salt?: string }) => {
     let tx = a.agreement_tx;
     if (!tx && a.agreement_id) tx = ((await api("GET", `/agreements/${a.agreement_id}/onchain`)) as { agreement_tx: string | null }).agreement_tx ?? undefined;
     if (!tx) throw new ToolError("invalid_input", "agreement_tx is required (or an agreement_id whose agreement is recorded on CKB)");
-    const r = await verifyReceipt(testnetClient(), { agreementTx: tx, link: a.receipt, j: a.j, anchors: a.anchors, protectedTx: a.protected_tx });
+    const r = await verifyReceipt(testnetClient(), { agreementTx: tx, link: a.receipt, j: a.j, anchors: a.anchors, protectedTx: a.protected_tx, protectedSalt: a.protected_salt });
     return ok(r, r.receipt_valid
       ? `VALID: receipt proves ${r.units_proven}/${r.n} instalments; paid ${ckbShannons(r.total_paid_proven)} of ${ckbShannons(r.hp_price)}${r.protected_by_receipt ? "; Protected" : ""}.`
       : `NOT VALID: ${r.reason}`);
@@ -154,10 +155,10 @@ export function buildServer(defaultToken?: string): McpServer {
 
   s.registerTool("titlo_cancel_day", {
     title: "Cancel a held day (lender)",
-    description: "Lender, moves money. Cancels the hold for `day`: the buyer's held payment is released back automatically (e.g. lender-caused downtime). Subject to the key's daily cap; audited.",
+    description: "Lender, moves money. Cancels the hold for `day`: the held payment is released back to the buyer (e.g. lender-caused downtime). Subject to the key's daily cap; audited.",
     inputSchema: { agreement_id: hex32, day: z.number().int().min(1), reason: z.string().max(120).optional().describe("For example: bike in the workshop") },
     annotations: { destructiveHint: true, idempotentHint: false },
-  }, wrap(async (a: { agreement_id: string; day: number; reason?: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/holds/${a.day}/cancel`, token, a.reason ? { reason: a.reason } : undefined), `Day ${a.day} cancelled; buyer refunded automatically.`)));
+  }, wrap(async (a: { agreement_id: string; day: number; reason?: string }, token) => ok(await api("POST", `/agreements/${a.agreement_id}/holds/${a.day}/cancel`, token, a.reason ? { reason: a.reason } : undefined), `Day ${a.day} cancelled; the held money goes back to the buyer. The buyer's app shows when it has arrived.`)));
 
   s.registerTool("titlo_send_rebate", {
     title: "Send a rebate to the buyer (lender)",

@@ -4,7 +4,7 @@ import type { FiberNode, UdtScript } from "./fiber";
 import { hex } from "./fiber";
 
 /** kind "fund": tx is the node's JSON-RPC transaction. kind "deposit": tx is CCC's own JSON. */
-export interface SignRequest { kind: "fund" | "deposit"; tx: unknown; address: string; amount: string; currency: string; expires: number }
+export interface SignRequest { kind: "fund" | "deposit" | "release"; tx: unknown; address: string; amount: string; currency: string; expires: number }
 export const signKey = (id: string) => `titlo:sign:${id}`;
 export const signedKey = (id: string) => `titlo:signed:${id}`;
 

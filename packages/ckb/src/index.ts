@@ -9,3 +9,5 @@ export { ccc } from "@ckb-ccc/core";
 export * from "./credential";
 export * from "./receiptlog";
 export * from "./recovery";
+export * from "./title3";
+export * from "./completion";

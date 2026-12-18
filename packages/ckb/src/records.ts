@@ -40,7 +40,11 @@ export function acceptanceMessage(t: { agreement_id: string; x0: string; n: numb
   return `Titlo (CKB testnet) - I accept hire-purchase agreement ${t.agreement_id}: ${t.n} instalments of ${t.unit_price} shannons, deposit ${t.deposit}, total ${t.hp_price}. Receipt chain root ${t.x0}.`;
 }
 export interface AnchorBody { agreement_id: string; j: number; commitment: string /* SHA256(x_j ‖ salt) */ }
-export interface ProtectedBody { agreement_id: string; j: number; x_j: string; threshold: string }
+/**
+ * Ownership statement at the legal threshold (C30). The receipt itself stays private: `commitment` is SHA256(x_j ‖ salt).
+ * `units_credited` is the reconciled figure. Records written before 18 Dec 2026 14:30 UTC carry x_j instead.
+ */
+export interface ProtectedBody { agreement_id: string; j: number; threshold: string; commitment?: string; units_credited?: number; terms?: string; at?: string; x_j?: string }
 export interface TenderBody { agreement_id: string; tender_id: string; amount: string; method: string; at: string; record_hash: string }
 export interface ReturnBody { agreement_id: string; return_id: string; reason: string; refund_amount: string; refund_payment_hash: string | null; holds_cancelled: number; at: string }
 

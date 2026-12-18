@@ -34,10 +34,10 @@ export default function SignPage() {
   return (
     <main>
       <div className="badges"><span className="badge testnet">Testnet</span></div>
-      <h1>{r?.kind === "deposit" ? "Release your deposit" : "Fund your payment channel"}</h1>
+      <h1>{r?.kind === "release" ? "Release your title and deposit" : r?.kind === "deposit" ? "Release your deposit" : "Fund your payment channel"}</h1>
       {r && !msg && <div className="card">
-        <div className="row"><span>{r.kind === "deposit" ? "Comes back to you" : "Goes into your channel"}</span><span>{money(r.amount, r.currency)}</span></div>
-        <p className="muted">{r.kind === "deposit" ? "Your deposit returns to your JoyID wallet and the title record goes back to the lender. The lender signs too." : "It comes from your own JoyID wallet, with some testnet CKB to keep the channel on CKB. It stays yours until you pay with it."}</p>
+        <div className="row"><span>{r.kind !== "fund" ? "Comes back to you" : "Goes into your channel"}</span><span>{money(r.amount, r.currency)}</span></div>
+        <p className="muted">{r.kind === "release" ? "You have paid everything. This starts the waiting time; after it, the title record and deposit move to your JoyID wallet." : r.kind === "deposit" ? "Your deposit returns to your JoyID wallet and the title record goes back to the lender. The lender signs too." : "It comes from your own JoyID wallet, with some testnet CKB to keep the channel on CKB. It stays yours until you pay with it."}</p>
         <button disabled={busy} onClick={sign}>{busy ? "Waiting for JoyID…" : "Sign with JoyID"}</button>
       </div>}
       {msg && <p className="badge ok" role="status">{msg}</p>}

@@ -8,7 +8,7 @@ export interface BikeState {
   /** Lender-signed day pass currently in force (unlocks without payment until passUntil). */
   passUntil?: number; passIds?: string[];
   xLast: string; jLast: number; paidUntil: number /* ms epoch */; graceHours: number; updatedAt: number;
-  /** Last accepted access credential seq; permanent = ownership complete. */
+  /** Last accepted access credential seq; permanent = a signed completion authorisation was accepted. */
   credSeq?: number; permanent?: boolean;
   /** Simulated motion sensor. The controller never locks a moving bike (C15): the lock waits until it stops. */
   moving?: boolean;
@@ -46,10 +46,24 @@ export async function applyCredential(id: string, cred: import("@titlo/ckb").Sig
   const v = await verifyCredential(cred, s.lenderPubkey, s.agreementId);
   if (!v.ok) return { ok: false, reason: v.reason ?? "invalid" };
   if (cred.seq <= (s.credSeq ?? 0)) return { ok: false, reason: `stale credential (seq ${cred.seq} ≤ ${s.credSeq ?? 0})` };
-  const next: BikeState = { ...s, credSeq: cred.seq, jLast: cred.units_credited, paidUntil: cred.access_until, permanent: cred.permanent, updatedAt: Date.now() };
+  const next: BikeState = { ...s, credSeq: cred.seq, jLast: cred.units_credited, paidUntil: cred.access_until, updatedAt: Date.now() };
   localStorage.setItem(KEY(id), JSON.stringify(next));
   bc()?.postMessage({ type: "bike", id: id.toLowerCase() });
   return { ok: true, state: next };
+}
+
+/** Unlock for good: only on the lender's signed completion authorisation, never because a receipt or credential reached N (C31). */
+export async function applyCompletion(id: string, c: import("@titlo/ckb").SignedCompletion): Promise<{ ok: boolean; reason?: string }> {
+  const s = loadBike(id);
+  if (!s) return { ok: false, reason: "controller not initialised" };
+  if (s.permanent) return { ok: true };
+  const { verifyCompletion } = await import("@titlo/ckb");
+  const v = await verifyCompletion(c, s.lenderPubkey, s.agreementId);
+  if (!v.ok) return v;
+  if (c.n !== s.n) return { ok: false, reason: "it is for a different number of days" };
+  localStorage.setItem(KEY(id), JSON.stringify({ ...s, permanent: true, updatedAt: Date.now() }));
+  bc()?.postMessage({ type: "bike", id: id.toLowerCase() });
+  return { ok: true };
 }
 
 /** Accept a lender-signed day pass (verified against the lender key the controller stores). */

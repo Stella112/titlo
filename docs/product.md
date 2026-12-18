@@ -1,6 +1,6 @@
 # Titlo — Full Product Description
 
-*As of 18 Dec 2026 · Maris · v3: audit corrections plus final technical position*
+*As of 18 Dec 2026 · Maris · v4: audit corrections, final technical position and security review*
 
 ---
 
@@ -264,9 +264,9 @@ Fiber v0.10.1 limits checked in the source:
 
 - **Agreement cell:** agreement ID, lender public key, x_0, unit price, N, cash price, hire-purchase price, buyer address, lender signature. The disclosures become permanent and public.
 - **Weekly anchor cell:** H(x_j ‖ salt) and j: a timestamped progress record that does not reveal the chain. It can also publish checkpoint links.
-- **Title cell:** a Spore digital object minted by the lender at signing, under the Titlo lock. The lock releases it only when x_N hashes back to x_0 and the transaction keeps the same Spore ID in an output locked to the buyer's fixed address and pays the deposit to that address. The only other paths are buyer + lender signatures, or the lender after a timelock. Tests cover wrong destination, swapped Spore, short deposit and premature release. Fallback: a 2-of-2 release cell with x_N proven off-chain.
+- **Title cell:** a Spore digital object minted by the lender at signing, under the Titlo lock. Release is two-step. Fast path: x_N plus the lender's signed completion authorisation (reconciled units = N, no open disputes). If the lender stays silent, x_N moves the title and deposit into a completion-pending cell with a challenge window; the lender can stop it only by publishing a signed refund or dispute record showing reconciled units below N; after the window the buyer finalises. Every path keeps the same Spore ID and pays the deposit to the buyer's fixed address. Buyer + lender signatures cover agreed settlements. There is no lender-only reclaim path. Tests cover wrong destination, swapped Spore, short deposit and premature release. Fallback: a 2-of-2 release cell with x_N proven off-chain.
 - **Script cost:** the title check is about 1,460 SHA-256 hashes. CKB caps cycles per block (3.5 billion), not per transaction, so it fits. It will be measured in testing.
-- **Protected cell:** created when the buyer submits x_j with j ≥ N/2 (or 3/5 for motor vehicles).
+- **Protected cell:** created when reconciled progress reaches N/2 (or 3/5 for motor vehicles). It holds a salted commitment to x_j and a lender-signed ownership statement, never the raw credential.
 - **Payment-attempt, dispute and return records.**
 - **Test naira token:** an xUDT on testnet, whitelisted on Titlo's nodes for Fiber token channels. It is labelled "tNGN (testnet), not redeemable"; cNGN compatibility is unverified.
 
@@ -288,7 +288,7 @@ Fiber v0.10.1 limits checked in the source:
 
 ### Devices
 
-- **Bike controller (simulator):** stores only the last link, j, units per day, a timestamp and the lender's public key. It hashes up to about 2,000 times to verify a new link, accepts signed day passes, applies a grace period then locks, and unlocks permanently at j = N. It works offline; links arrive by QR, BLE or NFC.
+- **Bike controller (simulator):** stores only the last link, j, units per day, a timestamp and the lender's public key. It hashes up to about 2,000 times to verify a new link, accepts signed day passes, applies a grace period then locks, and unlocks permanently only on a signed completion authorisation or a finalised on-chain title, never from a credential reaching N alone. It works offline; links arrive by QR, BLE or NFC.
 - **Solar device (simulator):** accepts real OpenPAYGo codes that the backend generates after each Fiber payment. Each code carries a number of activation days the device verifies. The receipt is still the preimage.
 - **Production hardware (roadmap):** a SHA-256 check added to GPS trackers with engine cut-off (₦15k–36k, plus about ₦6k to install), and existing OpenPAYGo devices.
 
@@ -404,7 +404,7 @@ Every known abuse is closed by design, and each technical risk has a mitigation 
 | Skipping ahead | Invoices are priced for every link they reveal |
 | Lender withholding invoices | The refusal is recorded as payment-attempt evidence; the grace period keeps the asset running |
 | Lender ignoring holds or returns | Unsettled holds expire and the held money returns automatically |
-| Lender refusing to release the digital title | The lock releases it to the buyer's fixed address on x_N; the lender cannot redirect it |
+| Lender refusing to release the digital title | The challenge-window path releases it to the buyer's fixed address unless the lender proves, with signed records, that repayment is incomplete |
 | Lender tampering with records | x_0 and the anchors are public and permanent |
 | Leaking unpaid progress | Domain-separated chain hash: an invoice's payment hash is not a chain link |
 | Refund leaves an old credential | The ownership ledger is debited on refund; the credential alone is not the ledger |
@@ -417,7 +417,10 @@ Every known abuse is closed by design, and each technical risk has a mitigation 
 | 30-second peer timeout (`PEER_CHANNEL_RESPONSE_TIMEOUT`): a phone that vanishes mid-update gets its channel force-closed | The payment screen stays up until status is Success; the app reconnects automatically |
 | 125 payments in flight per channel | Holds are spread across channels |
 | Liquidity | The hub is sized for daily volume; the lender rebalances |
-| Always-online nodes | The hub plus a watchtower now; a hosted LSP (Fiber v0.11+) later |
+| Always-online nodes | A watchtower beside the hub for the prototype (shared failure domain); an independently operated watchtower and a hosted LSP (Fiber v0.11+) for production |
+| Holds near expiry | Settlement cutoffs, TLC-expiry monitoring, recovery reconciliation and a channel-risk report; 24 h / 72 h policy validated on real routed payments |
+| Channel capacity | Monitor negotiated TLC limits, directional liquidity and outstanding conditional value; 125 in flight is a ceiling, not usable capacity |
+| Compromised agent or backend | App-layer role checks, destination allowlists, amount caps, idempotency and audit logs on top of scoped RPC tokens |
 | Browsers cannot use raw P2P | nginx WSS/TLS on the VPS (needs a domain or an sslip.io hostname) |
 
 ### To confirm in the first tests

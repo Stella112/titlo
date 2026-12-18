@@ -22,6 +22,8 @@ export interface ReceiptInput {
   j: number;
   anchors?: { tx: string; salt: string }[];
   protectedTx?: string;
+  /** Salt of the Protected record's commitment; the buyer shares it only when they want the link to the receipt proven. */
+  protectedSalt?: string;
 }
 
 export interface VerifyResult {
@@ -38,7 +40,7 @@ export interface VerifyResult {
   units_proven: number; total_paid_proven: string; remaining: string;
   protected_by_receipt: boolean; completed: boolean;
   anchors: { tx: string; kind: string | null; sig_valid: boolean; j: number | null; block: string | null; commitment_matches: boolean }[];
-  protected_record: { tx: string; kind: string | null; sig_valid: boolean; j: number | null; block: string | null; link_valid: boolean } | null;
+  protected_record: { tx: string; kind: string | null; sig_valid: boolean; j: number | null; block: string | null; link_valid: boolean; /** Lender-signed reconciled days reach the legal threshold. */ statement_valid: boolean; units_credited: number | null; private: boolean } | null;
 }
 
 export class VerifyError extends Error {
@@ -82,12 +84,15 @@ export async function verifyReceipt(client: ccc.Client, i: ReceiptInput, opts: {
   let prot: VerifyResult["protected_record"] = null;
   if (i.protectedTx) {
     const r = HEX32.test(i.protectedTx) ? await readRecord(client, i.protectedTx, lender) : null;
-    const b = r?.record as unknown as { agreement_id: string; j: number; x_j: string } | undefined;
-    let linkValid = false;
+    const b = r?.record as unknown as import("./records").ProtectedBody | undefined;
+    let linkValid = false, statement = false;
     if (r && r.kind === "protected" && r.sigValid && b!.agreement_id === rec.agreement_id) {
-      try { linkValid = await verifyLink(b!.x_j as Hex32, b!.j, rec.x0 as Hex32, { n: rec.n, version }); } catch { linkValid = false; }
+      const [pn, pd] = rec.threshold.split("/").map(BigInt) as [bigint, bigint], u = b!.units_credited ?? b!.j;
+      statement = Number.isSafeInteger(u) && u >= 0 && u <= rec.n && (BigInt(rec.deposit) + BigInt(u) * BigInt(rec.unit_price)) * pd >= BigInt(rec.hp_price) * pn;
+      if (b!.commitment) linkValid = receiptValid && i.j === b!.j && HEX32.test(i.protectedSalt ?? "") && (await anchorCommitment(i.link.toLowerCase(), i.protectedSalt!.toLowerCase(), version)) === b!.commitment;
+      else try { linkValid = await verifyLink(b!.x_j as Hex32, b!.j, rec.x0 as Hex32, { n: rec.n, version }); } catch { linkValid = false; }
     }
-    prot = { tx: i.protectedTx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: b?.j ?? null, block: r?.blockNumber ?? null, link_valid: linkValid };
+    prot = { tx: i.protectedTx, kind: r?.kind ?? null, sig_valid: r?.sigValid ?? false, j: b?.j ?? null, block: r?.blockNumber ?? null, link_valid: linkValid, statement_valid: statement, units_credited: b ? b.units_credited ?? b.j : null, private: !!b?.commitment };
   }
 
   const units = receiptValid ? i.j : 0;

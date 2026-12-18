@@ -44,7 +44,7 @@ export const schemas = {
   tender: z.object({ amount, method: z.enum(["fiber", "cash", "bank_transfer", "agent"]), note: z.string().max(500).optional() }),
   verify: z.object({ agreement_id: hex32, link: hex32, j: z.number().int().min(0) }),
   release: z.object({ link: hex32.optional() }),
-  verifyChain: z.object({ agreement_tx: hex32, link: hex32, j: z.number().int().min(0), anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(), protected_tx: hex32.optional() }),
+  verifyChain: z.object({ agreement_tx: hex32, link: hex32, j: z.number().int().min(0), anchors: z.array(z.object({ tx: hex32, salt: hex32 })).max(20).optional(), protected_tx: hex32.optional(), protected_salt: hex32.optional() }),
   rebate: z.object({ amount, reason: z.string().min(1).max(60) }),
   webhook: z.object({ url: z.string().url().max(500), events: z.array(z.enum(EVENT_TYPES)).max(20).optional() }),
   holdParams: z.object({ id: hex32, day: z.coerce.number().int().min(1) }),
@@ -314,6 +314,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
     return [[...cols, "latest_j", "latest_receipt"].join(","), ...rows].join("\n") + "\n";
   });
   app.get(`${P}/lender/usage`, { preHandler: auth("lender") }, async (req) => audit.usage(keyOf(req)));
+  app.get(`${P}/lender/channel-risk`, { preHandler: auth("lender") }, async () => svc.channelRisk());
   app.get(`${P}/lender/audit`, { preHandler: auth("lender") }, async () => ({ audit: audit.list(), ...audit.head(), anchored: svc.auditAnchor }));
   app.post(`${P}/webhooks`, { preHandler: auth("lender") }, async (req, reply) => {
     const b = parse(schemas.webhook, req.body);
@@ -359,7 +360,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
   });
   app.post(`${P}/verify/chain`, { preHandler: auth("public") }, async (req) => {
     const b = parse(schemas.verifyChain, req.body);
-    return svc.verifyOnchain({ agreementTx: b.agreement_tx, link: b.link, j: b.j, anchors: b.anchors, protectedTx: b.protected_tx });
+    return svc.verifyOnchain({ agreementTx: b.agreement_tx, link: b.link, j: b.j, anchors: b.anchors, protectedTx: b.protected_tx, protectedSalt: b.protected_salt });
   });
   app.post(`${P}/verify`, { preHandler: auth("public") }, async (req) => {
     const b = parse(schemas.verify, req.body);

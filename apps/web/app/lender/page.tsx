@@ -1,4 +1,5 @@
 "use client";
+import { ChannelRisk } from "@/components/ChannelRisk";
 import { useEffect, useState } from "react";
 import { Assist, LangPicker, useLang } from "@/components/Speak";
 import { api, API, lenderTokenKey, money, EXPLORER_TX } from "@/lib/api";
@@ -105,6 +106,7 @@ export default function LenderPage() {
         <LangPicker value={lang} onChange={setLang} />
       </div>
 
+      {!demo && <ChannelRisk token={key} />}
       {!demo && <details className="card"><summary><b>New agreement</b></summary>
         <form onSubmit={(e) => { e.preventDefault(); create(new FormData(e.currentTarget)); }}>
           <label>Product<select name="asset" defaultValue="bike"><option value="bike">Motorbike</option><option value="car">Car</option><option value="solar">Solar kit</option><option value="phone">Phone</option></select></label>

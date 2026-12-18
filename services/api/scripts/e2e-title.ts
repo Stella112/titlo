@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { FiberClient } from "@titlo/fiber";
-import { ccc, testnetClient, EXPLORER } from "@titlo/ckb";
+import { ccc, testnetClient, EXPLORER, verifyCompletion } from "@titlo/ckb";
 import { findSpore } from "@ckb-ccc/spore";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1";
@@ -65,8 +65,11 @@ log(`RELEASE ${EXPLORER}${released.release_tx}`);
 const s = await findSpore(client, released.spore_id);
 check("spore owned by buyer's lock on CKB", !!s && s.cell.cellOutput.lock.eq(buyerLock));
 const tx = await client.getTransaction(released.release_tx);
-check("deposit output to buyer's lock", !!tx && tx.transaction.outputs.every((o) => o.lock.eq(buyerLock)), `outputs ${tx!.transaction.outputs.map((o) => Number(o.capacity) / 1e8).join(" + ")} CKB`);
+check("deposit output to buyer's lock", !!tx && tx.transaction.outputs.slice(0, 2).every((o) => o.lock.eq(buyerLock)), `outputs ${tx!.transaction.outputs.map((o) => Number(o.capacity) / 1e8).join(" + ")} CKB`);
 const st = await api("GET", `/agreements/${ag.id}/status`);
 check("status completed", st.units_paid === 2);
+check("new titles use lock v3 (no lender reclaim)", released.lock_version === 3);
+const done = (await api("GET", `/agreements/${ag.id}/credential`, tok)).completion;
+check("lender-signed completion authorisation issued", (await verifyCompletion(done, ag.lenderCkbPubkey, ag.id)).ok);
 console.log(fail === 0 ? "TITLE FLOW: PASS" : `TITLE FLOW: FAIL (${fail})`);
 process.exit(fail ? 1 : 0);

@@ -5,10 +5,13 @@ import { makeBackup } from "@/lib/backup";
 import { channelsForBackup } from "@/lib/oldchannel";
 import { requestFunding, signInTab, submitWhenSigned } from "@/lib/joyfund";
 import { TitleCard } from "@/components/TitleCard";
+import { SelfRelease } from "@/components/SelfRelease";
+import { hex32 } from "@/lib/hex32";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
 import { hex, isReady, startBrowserNode, type FiberNode, type UdtScript } from "@/lib/fiber";
-import { applyCredential, applyDayPass, bikeMode, initBike, loadBike, type BikeState } from "@/lib/bike";
+import { checkInvoice, pinnedTerms, swappedInvoice } from "@/lib/guard";
+import { applyCompletion, applyCredential, applyDayPass, bikeMode, initBike, loadBike, type BikeState } from "@/lib/bike";
 
 const CHANNEL_FUNDING = 500n * CKB; // from the 600 testnet CKB starter funds; rest covers fees
 const MAX_FEE = CKB / 10n;
@@ -41,6 +44,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const [signId, setSignId] = useState("");
   const stopSign = useRef(false);
   const [closedMsg, setClosedMsg] = useState("");
+  const [swapMsg, setSwapMsg] = useState("");
   const lockRef = useRef<import("@titlo/ckb").ccc.Script | null>(null);
   const keysRef = useRef<NodeKeys | null>(null);
   const node = useRef<FiberNode | null>(null);
@@ -273,6 +277,19 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     } catch (e) { setErr((e as Error).message); }
   }
 
+  const terms = () => pinnedTerms(id, a!.onchain.agreementTx, a!.lenderCkbPubkey);
+  /** Shows that a swapped invoice is refused before any payment. Nothing leaves this phone. */
+  async function swapTest() {
+    setErr(""); setSwapMsg(""); setBusy("Making an invoice that pays someone else…");
+    try {
+      const n = node.current!, t = await terms(), bad = await checkInvoice(n, id, t, await swappedInvoice(n, id, t, hex));
+      setSwapMsg(bad.length ? `Refused before paying: ${bad.join("; ")}.` : "");
+      if (!bad.length) setErr("The swapped invoice was not caught.");
+      log(`swapped invoice ${bad.length ? `refused: ${bad.join("; ")}` : "NOT refused"}`);
+    } catch (e) { setErr((e as Error).message); }
+    setBusy("");
+  }
+
   async function pay(days: number, hold = false) {
     setErr("");
     const n = node.current!;
@@ -288,6 +305,10 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         catch (e) { if ((e as { code?: string }).code !== "invoice_exists") throw e; log(`${u} day(s) not payable (burnt hash) → trying ${u + 1}`); }
       }
       if (!inv) throw new Error("no payable invoice found");
+      setBusy("Checking the invoice before paying…");
+      const bad = await checkInvoice(n, id, await terms(), inv);
+      if (bad.length) throw new Error(`Not paid. This invoice is not the one you asked for: ${bad.join("; ")}.`);
+      log("invoice checked against the agreement on CKB: lender's node, price, token, days, time left and one-time code are right");
       setBusy(`Paying ${inv.units} day(s), ${money(inv.amount, a?.currency)} over Fiber… keep this screen open`);
       const h = await api<HubInfo>("GET", "/hub");
       const hints = isTngn() ? h.hop_hints_tngn : h.hop_hints;
@@ -302,7 +323,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           got = !!st2.holds_pending?.some((x) => x.day === inv!.link_index);
           if (!got) await new Promise((r) => setTimeout(r, 1500));
         }
-        if (!got) throw new Error("held payment not received by the lender yet; it will be refunded automatically if it never arrives");
+        if (!got) throw new Error("held payment not received by the lender yet; if it never arrives, the payment is cancelled and the money comes back to your node");
         const ps = await api<{ passes: { day: number; pass: import("@titlo/ckb").SignedDayPass }[] }>("GET", `/agreements/${id}/passes`, { token: token! });
         const dp = ps.passes.find((x) => x.day === inv!.link_index);
         const v = dp ? await applyDayPass(id, dp.pass) : { ok: false, reason: "no day pass" };
@@ -364,8 +385,12 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   /** Fetch the newest access credential once the ledger credits link j, and hand it to the bike controller. */
   async function credentialFor(j: number) {
     for (let i = 0; i < 20; i++) {
-      const c = await api<{ credential: import("@titlo/ckb").SignedAccessCredential | null; units_credited: number }>("GET", `/agreements/${id}/credential`, { token: token! });
-      if (c.credential && c.units_credited >= j) { const v = await applyCredential(id, c.credential); setBike(loadBike(id)); return v; }
+      const c = await api<{ credential: import("@titlo/ckb").SignedAccessCredential | null; units_credited: number; completion?: import("@titlo/ckb").SignedCompletion | null }>("GET", `/agreements/${id}/credential`, { token: token! });
+      if (c.credential && c.units_credited >= j) {
+        const v = await applyCredential(id, c.credential);
+        if (c.completion) { const f = await applyCompletion(id, c.completion); log(f.ok ? "completion authorisation checked → unlocked for good" : `completion authorisation refused: ${f.reason}`); }
+        setBike(loadBike(id)); return v;
+      }
       await new Promise((res) => setTimeout(res, 1500));
     }
     return { ok: false as const, reason: "no credential issued yet" };
@@ -410,7 +435,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       const r = await api<{ tx: unknown; already?: boolean; tx_hash?: string }>("GET", `/agreements/${id}/return/release`, { token: token! });
       if (r.already) { setRetMsg(`Deposit already released: ${r.tx_hash}`); setBusy(""); return; }
       // JoyID needs a popup, which this isolated page cannot open, so the signature happens in another tab.
-      const sid = "0x" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, "0")).join("");
+      const sid = hex32();
       stopSign.current = false; setSignId(sid); setBusy("Waiting for your JoyID signature…");
       const signed = await signInTab({ kind: "deposit", tx: r.tx, address: a!.buyerAddress!, amount: a!.deposit, currency: a!.currency ?? "CKB", expires: Date.now() + 280_000 }, sid, () => stopSign.current);
       setSignId("");
@@ -504,6 +529,8 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           <h2 style={{ marginTop: 0 }}>Backup</h2>
           <p className="muted">Saves your payment key, receipts and agreement in one encrypted file. It opens only with {storedMethod() === "prf" ? "your passkey" : "your passphrase"}. {channel ? "It can also get your money back from this channel if you lose the phone, after about 4 hours." : "Open your payment channel first, so the backup covers its money too."}</p>
           <button className="secondary" onClick={saveBackup}>Save an encrypted backup</button>
+          {phase === "ready" && <button className="secondary" disabled={!!busy} onClick={swapTest}>Safety test: try a swapped invoice</button>}
+          {swapMsg && <p className="badge ok" role="status">{swapMsg}</p>}
           {phase === "ready" && <button className="secondary" disabled={!!busy} onClick={closeChannel}>Close my channel and take the money out</button>}
         </div>
       )}
@@ -533,6 +560,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       {logCheck && <p className={logCheck.ok ? "badge ok" : "badge bad"}>{logCheck.ok ? `Payment record checked on this phone: ${logCheck.count} signed entries, none missing or changed` : `Payment record problem: ${logCheck.reason}`}</p>}
 
       <TitleCard id={id} />
+      {st.completed && a.buyerAddress && <SelfRelease id={id} buyerAddress={a.buyerAddress} deposit={a.deposit} currency={a.currency} log={log} payKey={() => keysRef.current?.ckb ?? null}
+        link={async () => paid.find((r) => r.j === a.n)?.link || ((await api<{ receipts: { j: number; link: string }[] }>("GET", `/agreements/${id}/receipts`, { token: token! })).receipts.find((r) => r.j === a.n)?.link ?? null)}
+        signCard={(sid, cancel) => <><a className="btn" href={`/sign#${sid}`} target="_blank" rel="noopener">Sign in JoyID (opens a new tab)</a><button className="secondary" onClick={cancel}>Cancel</button></>} />}
 
       {paid.length > 0 && (
         <>

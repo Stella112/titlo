@@ -75,6 +75,8 @@ export interface Channel {
   received_tlc_balance: Hex;
   pending_tlcs: { id: Hex; amount: Hex; payment_hash: Hex; expiry: Hex; status: unknown }[];
   channel_outpoint?: Hex | null;
+  funding_udt_type_script?: Script | null;
+  enabled?: boolean;
   shutdown_transaction_hash?: Hex | null;
 }
 
