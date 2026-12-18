@@ -1,8 +1,10 @@
 "use client";
 import { use, useEffect, useState } from "react";
+import { Guide } from "@/components/Guide";
 import { BuyerNav } from "@/components/BuyerNav";
 import { JoyHint } from "@/components/JoyHint";
 import { LenderBadge } from "@/components/LenderBadge";
+import { Amount } from "@/components/Ui";
 import { TitleCard } from "@/components/TitleCard";
 import { api, buyerToken, ckb, money, EXPLORER_TX, type Agreement } from "@/lib/api";
 import { prefetchFiber } from "@/lib/fiber";
@@ -33,9 +35,9 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
       const address = await signer.getRecommendedAddress();
       setBusy("Sign the agreement in JoyID…");
       const sig = await signer.signMessage(message);
-      setBusy("Recording acceptance on CKB testnet (≈30 s)…");
+      setBusy("Saving your agreement, about 30 seconds…");
       await api("POST", `/agreements/${id}/accept`, { token: token!, body: { address, signature: sig.signature, identity: sig.identity, sign_type: sig.signType } });
-      await load();
+      location.assign(`/a/${id}/pay`); return;
     } catch (e) { setErr(walletError(e)); }
     setBusy("");
   }
@@ -48,20 +50,44 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
   const extra = BigInt(a.hpPrice) - BigInt(a.cashPrice);
   return (
     <main className="docked">
-      <BuyerNav id={a.acceptance ? id : undefined} />
+      {a.acceptance && <BuyerNav id={id} />}
       <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">{a.currency === "tNGN" ? "Amounts in tNGN (testnet), not redeemable" : "Amounts in testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
-      <p className="muted">Hire-purchase agreement · {a.assetType}</p>
+      <p className="sub">Hire-purchase agreement</p>
 
+      {!st.completed && !st.returned_at && !(st.units_credited ?? st.units_paid) && <Guide at={a.acceptance ? 2 : 1} />}
       <div className="card">
-        <div className="row"><span>Cash price</span><span>{money(a.cashPrice, a.currency)}</span></div>
-        <div className="row"><span>Hire-purchase price</span><span>{money(a.hpPrice, a.currency)}</span></div>
-        <div className="row"><span>Cost of paying in instalments</span><span>{money(extra, a.currency)}</span></div>
-        <div className="row"><span>Deposit</span><span>{money(a.deposit, a.currency)}</span></div>
-        <div className="row"><span>Instalments</span><span>{a.n} days × {money(a.unitPrice, a.currency)}</span></div>
-        <div className="row"><span>Protected after</span><span>{a.threshold.num}/{a.threshold.den} of the price paid</span></div>
+        <div className="row"><span>You pay each day</span><Amount v={a.unitPrice} currency={a.currency} /></div>
+        <div className="row"><span>For</span><span>{a.n} days, plus a deposit of {money(a.deposit, a.currency).split(" ")[0]}</span></div>
+        <div className="row"><span>Total</span><Amount v={a.hpPrice} currency={a.currency} /></div>
+        <div className="row"><span>Price if you paid cash</span><Amount v={a.cashPrice} currency={a.currency} /></div>
+        <div className="row"><span>Extra for paying over time</span><Amount v={extra} currency={a.currency} /></div>
       </div>
 
+      {a.acceptance ? (
+        <div className="card">
+          <p><span className="badge ok">Accepted</span> by <span className="mono">{a.acceptance.address}</span></p>
+          {a.onchain.agreementTx && <p className="muted">Agreement on CKB testnet: <a href={EXPLORER_TX + a.onchain.agreementTx} target="_blank" rel="noreferrer" className="mono">{a.onchain.agreementTx.slice(0, 18)}…</a></p>}
+          <a className="btn" href={`/a/${id}/pay`}>Next: get ready to pay</a>
+          <a className="btn secondary" href={`/p/${id}`}>Public status and code for the {a.assetType === "solar" ? "kit" : a.assetType}</a>
+        </div>
+      ) : token ? (
+        <div className="card">
+          <JoyHint waiting={busy === "Waiting for JoyID…" || busy === "Sign the agreement in JoyID…"} />
+          <h2>{addr ? "Sign the agreement" : "Sign with your fingerprint"}</h2>
+          {addr ? <>
+            <p className="muted">Signed in as <span className="mono">{shortAddress(addr)}</span>. You will sign a short text with your passkey.</p>
+            <details><summary className="muted">See the exact text</summary><p className="mono">{message}</p></details>
+            <button onClick={acceptWithJoyId} disabled={!!busy || !message}>{busy || "Sign the agreement"}</button>
+          </> : <>
+            <p>JoyID uses your fingerprint, face or screen lock. No password and no seed phrase. This opens your wallet; you sign the agreement next.</p>
+            <button disabled={!!busy} onClick={async () => { setErr(""); setBusy("Waiting for JoyID…"); try { await signIn(); } catch (e) { setErr(walletError(e)); } setBusy(""); }}>{busy || "Continue with JoyID"}</button>
+          </>}
+        </div>
+      ) : (
+        <p className="muted">Open the link your lender shared to accept this agreement.</p>
+      )}
+      {err && <p className="note bad" role="alert">{err}</p>}
       <LenderBadge lenderKey={a.lenderCkbPubkey} />
       <TitleCard id={id} />
       <div className="card">
@@ -76,30 +102,6 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
         <p className="muted">{money(st.total_paid, a.currency)} of {money(a.hpPrice, a.currency)} paid · {st.units_credited ?? st.units_paid}/{a.n} days {st.protected && <span className="badge ok">Protected</span>}</p>
       </div>
 
-      {a.acceptance ? (
-        <div className="card">
-          <p><span className="badge ok">Accepted</span> by <span className="mono">{a.acceptance.address}</span></p>
-          {a.onchain.agreementTx && <p className="muted">Agreement on CKB testnet: <a href={EXPLORER_TX + a.onchain.agreementTx} target="_blank" rel="noreferrer" className="mono">{a.onchain.agreementTx.slice(0, 18)}…</a></p>}
-          <a className="btn" href={`/a/${id}/pay`}>Pay instalments</a>
-          <a className="btn secondary" href={`/p/${id}`}>Public status and code for the {a.assetType === "solar" ? "kit" : a.assetType}</a>
-        </div>
-      ) : token ? (
-        <div className="card">
-          <JoyHint waiting={busy === "Waiting for JoyID…" || busy === "Sign the agreement in JoyID…"} />
-          <h2>{addr ? "Accept this agreement" : "Sign in to accept"}</h2>
-          {addr ? <>
-            <p className="muted">Signed in as <span className="mono">{shortAddress(addr)}</span>. You will sign this text with your passkey:</p>
-            <p className="mono">{message}</p>
-            <button onClick={acceptWithJoyId} disabled={!!busy || !message}>{busy || "Accept with JoyID (testnet)"}</button>
-          </> : <>
-            <p>JoyID uses your fingerprint, face or screen lock. No password and no seed phrase. Signing in accepts nothing yet.</p>
-            <button disabled={!!busy} onClick={async () => { setErr(""); setBusy("Waiting for JoyID…"); try { await signIn(); } catch (e) { setErr(walletError(e)); } setBusy(""); }}>{busy || "Sign in with JoyID"}</button>
-          </>}
-        </div>
-      ) : (
-        <p className="muted">Open the link your lender shared to accept this agreement.</p>
-      )}
-      {err && <p className="badge bad">{err}</p>}
       <p className="muted"><a href={`/sim/${a.assetType === "solar" ? "solar" : "bike"}/${id}`}>{a.assetType === "solar" ? "Solar device" : "Bike controller"} simulator</a> <span className="badge sim">Simulated</span></p>
     </main>
   );

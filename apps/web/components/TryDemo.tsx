@@ -5,7 +5,7 @@ import { api, lenderTokenKey, saveBuyerToken } from "@/lib/api";
 const KEY = "titlo:demo";
 
 /** Gives each visitor their own small testnet agreement (capped by the API, see services/api/src/demo.ts). */
-export function TryDemo() {
+export function TryDemo({ hero }: { hero?: boolean }) {
   const [mine, setMine] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -21,11 +21,12 @@ export function TryDemo() {
       window.location.assign(`/a/${d.id}`);
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
+  if (hero) return <>{mine ? <a className="btn" href={`/a/${mine}`}>Continue my demo</a> : <button onClick={() => start("bike")} disabled={busy}>{busy ? "Making your demo…" : "Try it: buy a demo bike"}</button>}{err && <p className="note bad" role="alert">{err}</p>}</>;
   return (
     <div className="card demo">
       <div className="badges"><span className="badge testnet">tNGN (testnet), not redeemable</span><span className="badge sim">Simulated devices</span></div>
-      <h2>Try it as a buyer</h2>
-      <p className="muted">Get your own agreement: 7 days at 100 tNGN (testnet) a day. Accept it with JoyID, pay, and watch the simulated device unlock.</p>
+      <h2>Choose your demo</h2>
+      <p className="muted">Each visitor gets their own: 7 days at 100 tNGN (testnet) a day.</p>
       {mine && <a className="btn" href={`/a/${mine}`}>Continue my demo</a>}
       {mine && <a className="btn secondary" href={`/lender?demo=${mine}`}>See my demo as the lender</a>}
       <button className={mine ? "secondary" : undefined} onClick={() => start("bike")} disabled={busy}>{busy ? "Creating your agreement…" : mine ? "New motorbike demo" : "Try the motorbike demo"}</button>

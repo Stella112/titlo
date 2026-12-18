@@ -1261,3 +1261,9 @@ Frontend only. No API, contract or route changed. One new library: `lucide-react
 - Not checked: JoyID and the browser payment were not run again on this design.
 
 **Published 21:00 UTC; phone run checked 21:03 UTC.** Agreement `0x7b1f899c…` was accepted with a real JoyID passkey at 19:54 (signature type `JoyId`, record `0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852`). It has no invoice and no receipt, and its node has no open channel at the hub. No phone payment has completed yet.
+
+**Simpler path for first-time visitors, 21:09 to 21:15 UTC** (local web app, live API and hub, test key in place of JoyID, passphrase in place of the passkey), agreement `0xe8b1dcfbcb1ee1a1a384d2919affbd1d32101e5856c27b296dcca76af5369333`:
+- The home page leads with one demo button. The agreement and payment pages show four steps: Sign, Get ready, Pay a day, Unlocked. Setup is one tap; extra features sit under **More options**.
+- One tap to ready: 1 min 41 s. First payment, receipt check and unlock: 9 s. Reopening the wallet after a reload: 14 s and 25 s. A second day was paid, and its receipt showed **Valid receipt** on the verifier.
+- Fixed: the page could save an empty receipt list before reading the saved one. Fixed: pressing the setup button again while a channel was opening could have started a second channel (this retry path was not exercised live).
+- Home, agreement and payment pages at 320, 375, 768 and 1280 px: no sideways overflow.

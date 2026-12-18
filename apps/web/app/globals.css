@@ -130,3 +130,11 @@ pre.code { background: var(--ink); color: #e6efe8; padding: 14px; border-radius:
 .verdict svg { flex: none; } .head-row + .meter { border-top: 0; margin-top: 6px; }
 .side, .seg { scrollbar-width: none; } .side::-webkit-scrollbar, .seg::-webkit-scrollbar { display: none; }
 .home .hero h1 { font-size: clamp(2.5rem, 6vw, 4rem); max-width: 14ch; }
+
+/* Guided demo */
+.guide { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); margin: 16px 0; padding: 0; font-size: .85rem; color: var(--muted); } .guide li { display: grid; justify-items: center; gap: 6px; position: relative; text-align: center; } .guide li + li::before { content: ""; position: absolute; top: 13px; right: 50%; width: 100%; height: 3px; background: var(--line); }
+.guide i { z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--line); color: var(--ink); font-style: normal; font-weight: 600; } .guide .done i, .guide .now i { background: var(--brand); color: #fff; } .guide .done::before, .guide .now::before { background: var(--brand) !important; } .guide .now { color: var(--ink); font-weight: 700; } .guide .now i { box-shadow: 0 0 0 4px var(--sage); }
+.spin { animation: spin 1.1s linear infinite; color: var(--brand); } @keyframes spin { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 6s; } } .dot { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid var(--line); }
+.how { list-style: none; display: grid; gap: 8px; max-width: 320px; margin: 28px auto 12px; padding: 0; text-align: left; } .how li { color: var(--muted); } .how b { display: block; color: var(--ink); } @media (min-width: 760px) { .how { grid-template-columns: repeat(3, 1fr); max-width: 680px; gap: 24px; text-align: center; } }
+.more .card { box-shadow: none; } .more > summary { padding: 4px 0; font-weight: 600; } .grid3 button.secondary small { color: var(--muted); }
+[role=status] > h2:first-child { margin-top: 0; }

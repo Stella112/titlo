@@ -7,6 +7,8 @@ const FOR = [
   { art: <LedgerArt />, tag: "For lenders", title: "Collect without arguments", text: "See what is collected, what is late and what needs an answer, with records both sides can check.", href: "/lender", go: "Open the dashboard" },
   { art: <CodeArt />, tag: "For developers", title: "Build on the same engine", text: "A REST API, webhooks and 16 assistant tools, with contract checks paid for over Fiber.", href: "/docs", go: "Read the docs" },
 ];
+/** A public test agreement, already in the API guide: anyone can check this receipt against CKB testnet. */
+const REAL = "/verify?a=0x0da49e4f56ffb34439f3bb664ec2a098c0a02147f389df08c6f6af31bae063d3&j=2&x=0x0c5984c67a3b7756e850c4dcb56cd4e527e36c88de91c3e017fa185ad1a27b1f";
 const FAQ: [string, string][] = [
   ["Is this real money?", "No. Titlo runs on CKB testnet and Fiber testnet. The tNGN you pay with is a test token and cannot be redeemed. The bike and solar devices are simulated."],
   ["What happens when the bike is in the workshop?", "That day's payment can be held instead of paid. If the lender cancels it, the money returns to you and the app waits until it is confirmed back. Once a payment has settled, a refund is the lender's choice."],
@@ -24,7 +26,9 @@ export default function Home() {
         <p className="tag">Pay. Prove. Own.</p>
         <h1>Every instalment is proof you own it</h1>
         <p className="lead">Pay for a motorbike or a solar kit day by day. You keep a receipt for every payment, and <b>anyone can check it</b> without asking the lender.</p>
-        <div className="actions"><div><SignIn /></div><a className="btn secondary" href="#demo">Try the demo</a></div>
+        <div className="actions"><div><TryDemo hero /></div><div><SignIn secondary /></div></div>
+        <ol className="how"><li><b>1. Sign</b>Use your fingerprint.</li><li><b>2. Pay for a day</b>With free test money.</li><li><b>3. See it unlock</b>And keep the receipt.</li></ol>
+        <p className="faint">About 5 minutes, no real money. In a hurry? <a href={REAL}>Check a real receipt now</a></p>
         <div className="stage" role="img" aria-label="Example: a motorbike with 5 of 7 days paid, shown as Protected">
           <div className="days">{[1, 2, 3, 4, 5, 6, 7].map((d) => <div key={d} className={d < 6 ? "day paid" : "day"}><span>Day {d}</span>{d < 6 ? <i><Check /></i> : <i />}<small>{d < 6 ? "Paid" : "To pay"}</small></div>)}</div>
           <div className="track">
@@ -53,7 +57,7 @@ export default function Home() {
       </section>
 
       <section id="demo" className="split demo-row">
-        <div className="say"><p className="tag">Try it</p><h2>Pay off a demo bike</h2><p>You get a small agreement of your own. Accept it with your fingerprint, pay for a day, and watch the device unlock.</p></div>
+        <div className="say"><p className="tag">Try it</p><h2>A bike or a solar kit</h2><p>In real life a lender sends you a link to your agreement. Here, you get a small one of your own to try.</p></div>
         <TryDemo />
       </section>
 

@@ -9,9 +9,9 @@ Use a phone with Chrome and JoyID. Use a **new** demo: motorbikes created before
 
 | # | Show | Say |
 |---|---|---|
-| 1 | Home page, **Sign in with JoyID**, then **Try the motorbike demo** | "Buyers pay for bikes day by day, but the proof stays with the lender. Titlo gives it to the buyer." |
-| 2 | Agreement page, **Accept with JoyID** | "One fingerprint, no seed phrase. The agreement is now on CKB testnet." |
-| 3 | **Pay instalments**, create the node, open the channel | "A Fiber node runs inside this page. The demo funds its channel." |
+| 1 | Home page, **Try it: buy a demo bike** | "Buyers pay for bikes day by day, but the proof stays with the lender. Titlo gives it to the buyer." |
+| 2 | Agreement page, **Continue with JoyID**, then **Sign the agreement** | "One fingerprint, no seed phrase. The agreement is now on CKB testnet." |
+| 3 | **Get ready to pay** (one tap; cut the 2 to 3 minute wait) | "A Fiber node runs inside this page. The demo funds its channel." |
 | 4 | Pay **Today**; the receipt appears, the bike unlocks | "The payment is the receipt. The bike here is simulated." |
 | 5 | **Verify / share this receipt** | "This browser checks it against CKB, without asking Titlo." |
 | 5b | **Safety test: try a swapped invoice** | "Same words, same amount, but it pays someone else. The phone compares it with the agreement on CKB and refuses before any money moves." |
