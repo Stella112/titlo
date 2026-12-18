@@ -4,7 +4,7 @@ import { TryDemo } from "@/components/TryDemo";
 
 const FOR = [
   { art: <BikeArt />, tag: "For buyers", title: "Pay by the day, keep the proof", text: "Pay for a motorbike or a solar kit in small steps. Every payment leaves a receipt on your phone.", href: "#demo", go: "Try the demo" },
-  { art: <LedgerArt />, tag: "For lenders", title: "Collect without arguments", text: "See collections, held payments and grace requests in one place, with records both sides can check.", href: "/lender", go: "Open the dashboard" },
+  { art: <LedgerArt />, tag: "For lenders", title: "Collect without arguments", text: "See what is collected, what is late and what needs an answer, with records both sides can check.", href: "/lender", go: "Open the dashboard" },
   { art: <CodeArt />, tag: "For developers", title: "Build on the same engine", text: "A REST API, webhooks and 16 assistant tools, with contract checks paid for over Fiber.", href: "/docs", go: "Read the docs" },
 ];
 const FAQ: [string, string][] = [
@@ -21,10 +21,10 @@ export default function Home() {
   return (
     <main className="home">
       <section className="hero">
-        <p className="tag">Testnet demo on Fiber and CKB</p>
+        <p className="tag">Pay. Prove. Own.</p>
         <h1>Every instalment is proof you own it</h1>
         <p className="lead">Pay for a motorbike or a solar kit day by day. You keep a receipt for every payment, and <b>anyone can check it</b> without asking the lender.</p>
-        <div className="actions"><div><SignIn dark /></div><a className="btn" href="#demo">Try the demo</a></div>
+        <div className="actions"><div><SignIn /></div><a className="btn secondary" href="#demo">Try the demo</a></div>
         <div className="stage" role="img" aria-label="Example: a motorbike with 5 of 7 days paid, shown as Protected">
           <div className="days">{[1, 2, 3, 4, 5, 6, 7].map((d) => <div key={d} className={d < 6 ? "day paid" : "day"}><span>Day {d}</span>{d < 6 ? <i><Check /></i> : <i />}<small>{d < 6 ? "Paid" : "To pay"}</small></div>)}</div>
           <div className="track">

@@ -1,8 +1,10 @@
 "use client";
 import { use, useEffect, useState } from "react";
+import { BuyerNav } from "@/components/BuyerNav";
 import { Qr } from "@/components/Qr";
 import { Assist, LangPicker, Speak, useLang, type Lang } from "@/components/Speak";
 import { api, buyerToken, EXPLORER_TX, type Agreement } from "@/lib/api";
+import { useJump } from "@/lib/jump";
 
 interface Doc { id: string; title: string; language: Lang; draft: boolean; text: string }
 interface Pack { documents: Doc[]; notes: string[]; protected: boolean; disputes: { id: string; at: string; txHash?: string }[] }
@@ -34,6 +36,8 @@ export default function HelpPage({ params }: { params: Promise<{ id: string }> }
     api<Agreement>("GET", `/agreements/${id}`, { token: t ?? undefined }).then(setA).catch((e) => setErr(e.message));
     if (t) loadShares(t).catch(() => undefined);
   }, [id]);
+  const loaded = !!a;
+  useJump(loaded);
   async function run(label: string, fn: () => Promise<void>) { setErr(""); setNote(""); setBusy(label); try { await fn(); } catch (e) { setErr((e as Error).message); } setBusy(""); }
   if (!a) return <main><p className={err ? "badge bad" : "muted"}>{err || "Loading…"}</p></main>;
   if (!token) return <main><h1>Help</h1><p>Open the link your lender sent you first. This page is for the buyer only.</p><a className="btn" href={`/a/${id}`}>Open the agreement</a></main>;
@@ -43,7 +47,8 @@ export default function HelpPage({ params }: { params: Promise<{ id: string }> }
   const ask = (topic: string, extra: Record<string, unknown> = {}) => () => api("POST", `/agreements/${id}/assist`, { token, body: { topic, language: lang, ...extra } });
   const reason = why.trim() ? { reason: why.trim() } : {};
   return (
-    <main>
+    <main className="docked">
+      <BuyerNav id={id} />
       <div className="badges"><span className="badge testnet">Testnet</span><span className="badge">AI guidance, not legal advice</span></div>
       <h1>Help with my agreement</h1>
       <p className="muted"><a href={`/a/${id}`}>{a.assetDescription}</a></p>
@@ -74,7 +79,7 @@ export default function HelpPage({ params }: { params: Promise<{ id: string }> }
         <p className="muted">These only write the words. Send the real request from the <a href={`/a/${id}/pay`}>payment page</a>.</p>
       </div>
 
-      <div className="card">
+      <div className="card" id="rights">
         <h2 style={{ marginTop: 0 }}>Rights pack</h2>
         <p>A letter to the lender, a request for a signed statement, your Protected status, and a certificate draft for a responsible person to check and sign.</p>
         <button disabled={!accepted || !!busy} onClick={() => run("pack", async () => setPack(await api<Pack>("POST", `/agreements/${id}/rights-pack`, { token, body: { language: lang } })))}>{busy === "pack" ? "Preparing…" : "Prepare my rights pack"}</button>
@@ -86,7 +91,7 @@ export default function HelpPage({ params }: { params: Promise<{ id: string }> }
         </>}
       </div>
 
-      <div className="card">
+      <div className="card" id="dispute">
         <h2 style={{ marginTop: 0 }}>Open a dispute</h2>
         <form onSubmit={(e) => {
           e.preventDefault();
@@ -104,7 +109,7 @@ export default function HelpPage({ params }: { params: Promise<{ id: string }> }
         {pack?.disputes.map((d) => <p className="muted" key={d.id}>{new Date(d.at).toLocaleString()} {d.txHash && <a href={EXPLORER_TX + d.txHash} target="_blank" rel="noreferrer">on CKB</a>}</p>)}
       </div>
 
-      <div className="card">
+      <div className="card" id="share">
         <h2 style={{ marginTop: 0 }}>Share my history</h2>
         <label>What to show<select value={scope} onChange={(e) => setScope(e.target.value as "summary" | "full")}><option value="summary">Totals only</option><option value="full">Totals and every receipt</option></select></label>
         <label>Works for<select value={keep} onChange={(e) => setKeep(e.target.value)}><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>

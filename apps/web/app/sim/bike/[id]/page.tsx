@@ -1,4 +1,5 @@
 "use client";
+import { Motorbike } from "lucide-react";
 import { use, useEffect, useState } from "react";
 import { api, type Agreement } from "@/lib/api";
 import { applyCredential, applyDayPass, bc, bikeMode, initBike, loadBike, setMoving, type BikeState } from "@/lib/bike";
@@ -34,7 +35,7 @@ export default function BikeSim({ params }: { params: Promise<{ id: string }> })
       <div className="badges"><span className="badge sim">Simulated</span><span className="badge testnet">Testnet</span></div>
       <h1>Bike controller</h1>
       <div className="card" style={{ textAlign: "center" }}>
-        <div className="bike">🏍️</div>
+        <div className={mode === "locked" ? "device" : "device on"}><Motorbike size={44} strokeWidth={1.5} aria-hidden="true" /></div>
         <p className="big">{mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : mode === "lock-when-stopped" ? "Will lock when stopped" : "Locked"}</p>
         <button className="secondary" disabled={mode === "locked"} onClick={() => setS(setMoving(id, !s?.moving))}>{s?.moving ? "Stop the bike" : "Ride the bike"}</button>
         <p className="muted">{s?.moving ? "Moving. The controller never locks a moving bike." : "Stopped."}</p>

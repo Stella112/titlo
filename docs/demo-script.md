@@ -15,8 +15,8 @@ Use a phone with Chrome and JoyID. Use a **new** demo: motorbikes created before
 | 4 | Pay **Today**; the receipt appears, the bike unlocks | "The payment is the receipt. The bike here is simulated." |
 | 5 | **Verify / share this receipt** | "This browser checks it against CKB, without asking Titlo." |
 | 5b | **Safety test: try a swapped invoice** | "Same words, same amount, but it pays someone else. The phone compares it with the agreement on CKB and refuses before any money moves." |
-| 6 | **Pay today, but hold it until the day is delivered**. Then **See my demo as the lender**, **Give back** | "The bike was in the workshop, so the lender releases the held money. It was never taken." |
-| 7 | **Ask the lender for a grace day**; approve it in the lender view | "The buyer asks, the lender decides, and the bike gets a signed day pass." |
+| 6 | **Pay today, but hold it until the day is delivered**. Then home page, **See my demo as the lender**, **Requests**, **Give back** | "The bike was in the workshop, so the lender releases the held money. It was never taken." |
+| 7 | **Ask the lender for a grace day**; approve it in the lender view under **Requests** | "The buyer asks, the lender decides, and the bike gets a signed day pass." |
 | 8 | **Someone else pays**, 3 days, then the agent page | "A relative or an agent can pay. The cash is pretend; the Fiber testnet payment is real." |
 | 9 | Pay until 5 days are paid, then open **Public status and code for the bike** | "Past three-fifths of the price, anyone who scans the bike sees Protected." |
 | 10 | **Help, rights pack and sharing**: choose Pidgin, **Prepare my rights pack**, **Read aloud** | "Drafts of a letter, a statement request and a certificate. Not legal advice." |

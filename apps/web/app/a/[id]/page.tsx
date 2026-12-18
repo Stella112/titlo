@@ -1,5 +1,6 @@
 "use client";
 import { use, useEffect, useState } from "react";
+import { BuyerNav } from "@/components/BuyerNav";
 import { JoyHint } from "@/components/JoyHint";
 import { LenderBadge } from "@/components/LenderBadge";
 import { TitleCard } from "@/components/TitleCard";
@@ -39,14 +40,15 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
     setBusy("");
   }
 
-  if (err && !a) return <main><h1>We can't open this agreement</h1><p className="note bad" role="alert">{/validation|not found|unknown/i.test(err) ? "This link is not a Titlo agreement, or part of it is missing. Ask for the link again." : err}</p><a className="btn" href="/account">My agreements</a></main>;
+  if (err && !a) return <main><h1>We can't open this agreement</h1><p className="note bad" role="alert">{/validation|not found|unknown/i.test(err) ? "This link is not a Titlo agreement, or part of it is missing. Ask for the link again." : err}</p><a className="btn" href="/account">My assets</a></main>;
   if (!a) return <main><p className="muted">Loading agreement…</p></main>;
   const st = a.status;
   const pct = Math.min(100, Number((BigInt(st.total_paid) * 1000n) / BigInt(a.hpPrice)) / 10);
   const thr = (a.threshold.num / a.threshold.den) * 100;
   const extra = BigInt(a.hpPrice) - BigInt(a.cashPrice);
   return (
-    <main>
+    <main className="docked">
+      <BuyerNav id={a.acceptance ? id : undefined} />
       <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">{a.currency === "tNGN" ? "Amounts in tNGN (testnet), not redeemable" : "Amounts in testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
       <p className="muted">Hire-purchase agreement · {a.assetType}</p>

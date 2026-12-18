@@ -17,7 +17,7 @@ export function ChannelRisk({ token }: { token: string }) {
   if (!r) return null;
   const n = r.channels.reduce((s, c) => s + c.warnings.length, 0);
   return (
-    <details className="card"><summary><b>Payment channels</b> {n ? <span className="badge bad">{n} warning(s)</span> : <span className="badge ok">No warnings</span>}</summary>
+    <details className="card" open><summary><b>Payment channels</b> {n ? <span className="badge bad">{n} warning(s)</span> : <span className="badge ok">No warnings</span>}</summary>
       {r.channels.map((c) => (
         <div key={c.channel_id}>
           <div className="row"><span>{c.currency === "tNGN" ? "tNGN (testnet)" : "CKB (testnet)"} channel</span><span className="mono">{c.channel_id.slice(0, 10)}…</span></div>

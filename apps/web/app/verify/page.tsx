@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
+import { BadgeCheck, CircleCheck, CircleDashed, CircleX, ShieldX } from "lucide-react";
+import { Amount, AssetIcon, KIND, percent } from "@/components/Ui";
 import { LenderBadge } from "@/components/LenderBadge";
 import { Scan } from "@/components/Qr";
-import { money, EXPLORER_TX } from "@/lib/api";
+import { EXPLORER_TX } from "@/lib/api";
 
 type Result = Awaited<ReturnType<typeof import("@titlo/ckb").verifyReceipt>>;
 
@@ -49,44 +51,60 @@ export default function VerifyPage() {
     if (r) run(r.a, r.x, r.j, r.an ?? [], r.p ?? "");
   }
 
+  const Line = ({ ok, title, children }: { ok: boolean | null; title: string; children?: React.ReactNode }) => <li>{ok === null ? <CircleDashed size={20} className="wait" aria-label="Not recorded" /> : ok ? <CircleCheck size={20} className="yes" aria-label="Passed" /> : <CircleX size={20} className="no" aria-label="Failed" />}<div><p>{title}</p>{children && <small>{children}</small>}</div></li>;
+  const good = !!res?.receipt_valid && res.lender_sig_valid;
   return (
     <main>
-      <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">CKB testnet</span></div>
+      <div className="badges"><span className="badge testnet">Testnet</span></div>
       <h1>Verify a receipt</h1>
-      <p className="muted">Checks a Titlo instalment receipt against the lender-signed agreement recorded on CKB. Runs in your browser against a public CKB node; it does not ask the Titlo server.</p>
+      <p className="sub">Check that an instalment was really recorded. This runs in your browser against a public CKB node, so you don&apos;t have to trust Titlo or the lender.</p>
       <div className="card">
-        <input aria-label="Receipt link or agreement ID" placeholder="Paste a receipt link or an agreement ID" value={paste} onChange={(e) => setPaste(e.target.value)} />
-        <button className="secondary" disabled={!paste} onClick={() => open(paste)}>Check</button>
+        <form onSubmit={(e) => { e.preventDefault(); open(paste); }}>
+          <label htmlFor="paste">Receipt link or agreement ID</label>
+          <input id="paste" placeholder="Paste it here" autoComplete="off" value={paste} onChange={(e) => setPaste(e.target.value)} />
+          <button disabled={!paste || busy}>{busy ? "Reading CKB testnet…" : "Check"}</button>
+        </form>
         <Scan onCode={open} label="Scan a receipt, or the code on the bike or kit" />
+        <details><summary className="muted">Enter the details by hand</summary>
+          <label>Agreement transaction hash<input placeholder="0x…" value={agTx} onChange={(e) => setAgTx(e.target.value)} /></label>
+          <label>Receipt (payment preimage)<input placeholder="0x…" value={link} onChange={(e) => setLink(e.target.value)} /></label>
+          <label>Instalment number<input inputMode="numeric" value={j} onChange={(e) => setJ(e.target.value)} /></label>
+          <button className="secondary" disabled={busy || !agTx || !link || j === ""} onClick={() => run()}>{busy ? "Reading CKB testnet…" : "Verify these details"}</button>
+        </details>
       </div>
-      <div className="card">
-        <input placeholder="Agreement transaction hash 0x…" value={agTx} onChange={(e) => setAgTx(e.target.value)} />
-        <input placeholder="Receipt (payment preimage) 0x…" value={link} onChange={(e) => setLink(e.target.value)} />
-        <input placeholder="Instalment index j" inputMode="numeric" value={j} onChange={(e) => setJ(e.target.value)} />
-        <button disabled={busy || !agTx || !link || j === ""} onClick={() => run()}>{busy ? "Reading CKB testnet…" : "Verify"}</button>
-      </div>
-      {err && <p className="badge bad">{err}</p>}
-      {res && (
+      {busy && <p className="muted" role="status">Reading the agreement from CKB testnet…</p>}
+      {err && <p className="note bad" role="alert">{err}</p>}
+      {res && <>
+        <div className={`verdict ${good ? "good" : ""}`} role="status">{good ? <BadgeCheck size={40} strokeWidth={1.5} aria-hidden="true" /> : <ShieldX size={40} strokeWidth={1.5} aria-hidden="true" />}<div><h2>{good ? "Valid receipt" : "Not valid"}</h2><p>{good ? `Proves ${res.units_proven} of ${res.n} instalments.` : res.receipt_valid ? "The lender's signature on this agreement did not pass." : "This receipt does not match the agreement on CKB. Do not rely on it."}</p></div></div>
         <div className="card">
-          <p className="big">{res.receipt_valid ? <span className="badge ok">Valid receipt</span> : <span className="badge bad">Not valid</span>}</p>
-          {!res.receipt_valid && <p className="muted">{res.reason}</p>}
-          <div className="row"><span>Agreement on CKB</span><span><a className="mono" href={res.explorer} target="_blank" rel="noreferrer">{res.agreement_tx.slice(0, 14)}…</a> block {res.agreement_block ? Number(res.agreement_block).toLocaleString() : "?"}</span></div>
-          <div className="row"><span>Lender signature</span><span>{res.lender_sig_valid ? "valid" : "INVALID"}</span></div>
+          <h2>What was checked</h2>
+          <ul className="list steps">
+            <Line ok={true} title="Agreement found on CKB"><a href={res.explorer} target="_blank" rel="noreferrer">See the record</a>{res.agreement_block ? `, block ${Number(res.agreement_block).toLocaleString()}` : ""}</Line>
+            <Line ok={res.lender_sig_valid} title="Signed by the lender" />
+            <Line ok={res.buyer_accepted ? true : null} title="Accepted by the buyer">{res.buyer_accepted ? "" : "No acceptance recorded"}</Line>
+            <Line ok={res.receipt_valid} title="Receipt matches the agreement">{res.receipt_valid ? "" : res.reason}</Line>
+          </ul>
           {res.lender_sig_valid && <LenderBadge lenderKey={res.lender_pubkey} />}
-          <div className="row"><span>Buyer acceptance</span><span>{res.buyer_accepted ? "signed by buyer" : "not recorded"}</span></div>
-          <div className="row"><span>Asset</span><span>{res.asset_type}</span></div>
-          <div className="row"><span>Instalments proven</span><span>{res.units_proven} of {res.n}</span></div>
-          <div className="row"><span>Paid (deposit + proven)</span><span>{money(res.total_paid_proven, res.currency)}</span></div>
-          <div className="row"><span>Hire-purchase price</span><span>{money(res.hp_price, res.currency)}</span></div>
-          <div className="row"><span>Remaining</span><span>{money(res.remaining, res.currency)}</span></div>
-          <div className="row"><span>Protected threshold ({res.threshold})</span><span>{res.protected_by_receipt ? <span className="badge ok">Protected</span> : "not reached"}</span></div>
-          {res.anchors.map((an) => (
-            <div className="row" key={an.tx}><span>Anchor j={an.j ?? "?"}</span><span>{an.commitment_matches ? "matches" : "does not match"} · <a className="mono" href={EXPLORER_TX + an.tx} target="_blank" rel="noreferrer">{an.tx.slice(0, 10)}…</a></span></div>
-          ))}
-          {res.protected_record && <div className="row"><span>Protected record j={res.protected_record.j}</span><span>{res.protected_record.link_valid ? "valid" : res.protected_record.private && res.protected_record.statement_valid && res.protected_record.sig_valid ? "lender-signed statement valid" : "invalid"} · <a className="mono" href={EXPLORER_TX + res.protected_record.tx} target="_blank" rel="noreferrer">{res.protected_record.tx.slice(0, 10)}…</a></span></div>}
-          <p className="muted">x0 (on-chain): <span className="mono">{res.x0}</span></p>
         </div>
-      )}
+        {good && <div className="card">
+          <div className="head-row" style={{ justifyContent: "flex-start", alignItems: "center", gap: 12 }}><AssetIcon type={res.asset_type} /><h2 style={{ margin: 0 }}>{KIND[res.asset_type] ?? res.asset_type}</h2>{res.protected_by_receipt && <span className="badge ok">Protected</span>}</div>
+          <div className="meter"><p><span>Proven by this receipt</span><b>{percent(res.total_paid_proven, res.hp_price)}%</b></p><div className="bar"><i style={{ width: `${percent(res.total_paid_proven, res.hp_price)}%` }} /></div></div>
+          <div className="row"><span>Paid, deposit included</span><Amount v={res.total_paid_proven} currency={res.currency} /></div>
+          <div className="row"><span>Contract total</span><Amount v={res.hp_price} currency={res.currency} /></div>
+          <div className="row"><span>Remaining</span><Amount v={res.remaining} currency={res.currency} /></div>
+          <div className="row"><span>Protected at {res.threshold}</span><span>{res.protected_by_receipt ? "Reached" : "Not reached"}</span></div>
+          <p className="muted">A refund made after this receipt does not show here. Ask the buyer to share their history for the current balance.</p>
+        </div>}
+        <details className="card"><summary>Technical details</summary>
+          <div className="row"><span>Agreement transaction</span><a className="mono" href={res.explorer} target="_blank" rel="noreferrer">{res.agreement_tx}</a></div>
+          <div className="row"><span>First link on CKB (x0)</span><span className="mono">{res.x0}</span></div>
+          <div className="row"><span>Receipt checked</span><span className="mono">{link}</span></div>
+          {res.anchors.map((an) => (
+            <div className="row" key={an.tx}><span>Anchor for instalment {an.j ?? "?"}</span><span>{an.commitment_matches ? "matches" : "does not match"} · <a className="mono" href={EXPLORER_TX + an.tx} target="_blank" rel="noreferrer">{an.tx.slice(0, 10)}…</a></span></div>
+          ))}
+          {res.protected_record && <div className="row"><span>Protected record, instalment {res.protected_record.j}</span><span>{res.protected_record.link_valid ? "valid" : res.protected_record.private && res.protected_record.statement_valid && res.protected_record.sig_valid ? "lender-signed statement valid" : "invalid"} · <a className="mono" href={EXPLORER_TX + res.protected_record.tx} target="_blank" rel="noreferrer">{res.protected_record.tx.slice(0, 10)}…</a></span></div>}
+        </details>
+      </>}
     </main>
   );
 }

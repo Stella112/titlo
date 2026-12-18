@@ -12,7 +12,7 @@ export function SignIn({ secondary, dark }: { secondary?: boolean; dark?: boolea
   const look = secondary ? "secondary" : dark ? "dark" : "";
   return (
     <>
-      {addr ? <a className={`btn ${look}`} href="/account">My agreements</a>
+      {addr ? <a className={`btn ${look}`} href="/account">My assets</a>
         : <button className={look} onClick={go} disabled={busy}>{busy ? "Waiting for JoyID…" : "Sign in with JoyID"}</button>}
       <JoyHint waiting={busy} />
       {err && <p className="note bad" role="alert">{err}</p>}

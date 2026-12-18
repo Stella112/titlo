@@ -12,8 +12,8 @@ export function Header() {
     <header className="top">
       <div className="top-in">
         <a className="logo" href="/"><img src="/icon.svg" alt="" width={30} height={30} />Titlo<span className="badge testnet">Testnet</span></a>
-        <nav aria-label="Main">{link("/check", "Check a contract")}{link("/verify", "Verify")}{link("/lender", "Lenders")}{link("/docs", "Developers")}</nav>
-        {addr ? <a className="pill" href="/account" aria-label={`My agreements, signed in as ${addr}`}><i aria-hidden="true" />{shortAddress(addr)}</a>
+        <nav aria-label="Main">{link("/check", "Check a contract")}{link("/verify", "Verify")}{link("/lender", "For lenders")}{link("/docs", "Developers")}</nav>
+        {addr ? <a className="pill" href="/account" aria-label={`My assets, signed in as ${addr}`}><i aria-hidden="true" />{shortAddress(addr)}</a>
           : <a className="pill solid" href="/account">Sign in</a>}
       </div>
     </header>

@@ -1248,3 +1248,14 @@ Home page, header, footer and shared styles redesigned. The layout style takes a
 
 **Browser run on the new design, 20:35 to 20:38 UTC** (local web app, live API and hub, empty browser storage, test key in place of JoyID), agreement `0x172887c1…`: leaving is blocked while busy and free afterwards; channel ready 2 min 19 s after the tap, funding tx `0xd0254f31fd59ad573e83c01c89923b9ba148f74b3dbaa19494ceb834dc1a93ba`; one day paid and credited 7.6 s after the tap; bike unlocked.
 - Known limit: if a browser loses its saved node key but keeps the node's database, the page shows the old channel as ready although it cannot pay. Seen only in a test browser after a manual clean-up.
+
+### Product redesign: buyer dashboard, lender workspace, verifier (18 Dec 2026, 20:57 UTC)
+
+Frontend only. No API, contract or route changed. One new library: `lucide-react` 1.94.0 (icons).
+
+- Brand: forest green, Manrope headings, Inter text, tabular figures. Emoji device icons replaced.
+- `/account`: one dashboard for every asset type: left to pay, share paid, next payment, actions, receipts (signed log checked in the browser), ownership passport, technical details folded away.
+- `/lender`: workspace with Overview, Requests, Collections, Agreements, Disputes, Portfolio, Payment channels, New agreement, Developers. Demo keys do not see the last three. Every figure is computed from `/portfolio/export`. No customer names or monthly history are shown, because none are stored.
+- `/verify`: verdict first, then each check. `/docs`: developer page with examples.
+- Checked: real receipt of agreement `0x172887c1…` valid, the same receipt with one changed digit not valid (live CKB testnet). Lender "Collect" and "Create agreement" pressed on local sample data. 18 pages at 320, 375, 768 and 1280 px: no sideways overflow. Payment page still `crossOriginIsolated`. Type check and production build pass.
+- Not checked: JoyID and the browser payment were not run again on this design.

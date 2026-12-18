@@ -18,6 +18,7 @@
     "@titlo/ckb": "workspace:*",
     "@titlo/core": "workspace:*",
     "jsqr": "1.4.0",
+    "lucide-react": "1.94.0",
     "next": "16.5.3",
     "qrcode": "1.5.4",
     "react": "19.3.1",

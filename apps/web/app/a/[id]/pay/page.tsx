@@ -1,4 +1,6 @@
 "use client";
+import { Motorbike } from "lucide-react";
+import { BuyerNav } from "@/components/BuyerNav";
 import { SidePay } from "@/components/SidePay";
 import { lenderState } from "@/lib/lender";
 import { use, useEffect, useRef, useState } from "react";
@@ -10,6 +12,7 @@ import { TitleCard } from "@/components/TitleCard";
 import { SelfRelease } from "@/components/SelfRelease";
 import { hex32 } from "@/lib/hex32";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
+import { useJump } from "@/lib/jump";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
 import { hex, isReady, startBrowserNode, watchAddress, type FiberNode, type UdtScript } from "@/lib/fiber";
 import { checkInvoice, pinnedTerms, swappedInvoice } from "@/lib/guard";
@@ -462,6 +465,11 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     setSignId("");
     setBusy("");
   }
+  // The dashboard links here with a day count to highlight, or to one section. Neither one pays anything.
+  const [want, setWant] = useState(1);
+  useEffect(() => { const d = Number(new URLSearchParams(location.search).get("days")); if (d === 3 || d === 7) setWant(d); }, []);
+  const loaded = !!a;
+  useJump(loaded);
   const shareUrl = (r: PaidReceipt) => a?.onchain.agreementTx ? `/verify?a=${a.onchain.agreementTx}&j=${r.j}&x=${r.link}` : null;
 
   if (!a) return <main><p className="muted">{err || "Loading…"}</p></main>;
@@ -470,7 +478,8 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const mode = bike ? bikeMode(bike) : "locked";
   const signCard = <><a className="btn" href={`/sign#${signId}`} target="_blank" rel="noopener">Sign in JoyID (opens a new tab)</a><p className="muted">Keep this tab open and come back to it after signing. You have about 4 minutes.</p><button className="secondary" onClick={() => { stopSign.current = true; }}>Cancel</button></>;
   return (
-    <main>
+    <main className="docked">
+      <BuyerNav id={id} />
       <div className="badges"><span className="badge testnet">Testnet</span><span className="badge testnet">Fiber testnet (Fibt) · {a.currency === "tNGN" ? "tNGN (testnet), not redeemable" : "testnet CKB"}</span></div>
       <h1>{a.assetDescription}</h1>
       <div className="card">
@@ -481,14 +490,14 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       {BigInt(st.recovery_pending ?? "0") > 0n && <p className="badge testnet">Recovery pending: {money(st.recovery_pending!, a.currency)}. The lender sent it; it is not yours until it arrives.</p>}
       {a.assetType === "solar" ? <a className="btn secondary" href={`/sim/solar/${id}`}>Open my solar device and codes (simulated)</a> : <div className="card">
         <div className="badges"><span className="badge sim">Simulated</span> bike controller</div>
-        <div className="bike">🏍️</div>
+        <div className={mode === "locked" ? "device" : "device on"}><Motorbike size={44} strokeWidth={1.5} aria-hidden="true" /></div>
         <p className="big" style={{ textAlign: "center" }}>
           {mode === "unlocked-forever" ? "Unlocked permanently" : mode === "unlocked" ? "Unlocked" : mode === "day-pass" ? "Unlocked (day pass)" : mode === "grace" ? "Grace period" : mode === "lock-when-stopped" ? "Will lock when stopped" : "Locked"}
         </p>
         {bike && bike.paidUntil > 0 && <p className="muted" style={{ textAlign: "center" }}>Paid until {new Date(bike.paidUntil).toLocaleString()} · last verified link j={bike.jLast}</p>}
       </div>}
 
-      {token && !st.completed && <button className="secondary" disabled={!!busy} onClick={grace} hidden={graceReq?.status === "pending"}>Ask the lender for a grace day</button>}
+      {token && !st.completed && <button id="grace" className="secondary" disabled={!!busy} onClick={grace} hidden={graceReq?.status === "pending"}>Ask the lender for a grace day</button>}
       {graceReq && !st.completed && <p className={`badge ${graceReq.status === "approved" ? "ok" : graceReq.status === "declined" ? "bad" : "testnet"}`} role="status">Grace request for {graceReq.days} day(s): {graceReq.status === "pending" ? "waiting for the lender" : graceReq.status}</p>}
       {!token && <p className="badge bad">Open your lender&apos;s link first (buyer key missing).</p>}
 
@@ -520,9 +529,9 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
           <p className="muted">Channel balance {money(BigInt(channel.local_balance), a.currency)} · next payment covers at least {st.min_units_next_invoice ?? 1} day(s)</p>
           {st.cooling_off?.active && <p className="muted"><span className="badge">Cooling-off</span> Until {new Date(st.cooling_off.ends_at).toLocaleString()} your payments are held, not taken: return a faulty product and all of it comes back. The lender settles them when the window ends.</p>}
           <div className="grid3">
-            <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(1)}>Today<br /><small>{money(BigInt(a.unitPrice), a.currency)}</small></button>
-            <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
-            <button disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
+            <button className={want === 1 ? "" : "secondary"} disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(1)}>Today<br /><small>{money(BigInt(a.unitPrice), a.currency)}</small></button>
+            <button className={want === 3 ? "" : "secondary"} disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(3)}>3 days<br /><small>{money(3n * BigInt(a.unitPrice), a.currency)}</small></button>
+            <button className={want === 7 ? "" : "secondary"} disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(7)}>1 week<br /><small>{money(7n * BigInt(a.unitPrice), a.currency)}</small></button>
           </div>
           {!st.cooling_off?.active && <button className="secondary" disabled={!!busy || st.completed || !!st.returned_at} onClick={() => pay(1, true)}>Pay today, but hold it until the day is delivered</button>}
           {held.filter((h) => !st.holds_pending?.some((x) => x.day === h.j)).length > 0 && <p className="badge testnet">Recovery pending or settling: waiting for your own node to confirm</p>}
@@ -555,7 +564,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       {token && <a className="btn secondary" href={`/a/${id}/help`}>Help, rights pack and sharing</a>}
 
       {token && !st.completed && (
-        <div className="card">
+        <div className="card" id="fault">
           <h2 style={{ marginTop: 0 }}>Faulty product?</h2>
           {!st.returned_at
             ? <><p className="muted">{st.cooling_off?.active ? "You are in the cooling-off window: your payments are only held, so returning cancels them and your node gets the money back." : "After the cooling-off window your payments are settled: a refund (days paid minus days used) is a payment the lender's node sends. It is not guaranteed."} Your deposit is then released to your wallet with your JoyID signature.</p>
@@ -569,7 +578,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       )}
 
       {token && !st.completed && !st.returned_at && (
-        <div className="card">
+        <div className="card" id="refused">
           <h2 style={{ marginTop: 0 }}>Lender refused your payment?</h2>
           <p className="muted">Save a dated record of today&apos;s attempt on CKB testnet. It is your own statement: evidence that you tried, not a payment, and it does not change your balance.</p>
           <button className="secondary" disabled={!!busy} onClick={refused}>Record a refused payment</button>

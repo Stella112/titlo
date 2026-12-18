@@ -1,4 +1,5 @@
 "use client";
+import { Lightbulb, LightbulbOff } from "lucide-react";
 import { use, useEffect, useState } from "react";
 import { api, buyerToken } from "@/lib/api";
 
@@ -29,7 +30,7 @@ export default function SolarSim({ params }: { params: Promise<{ id: string }> }
       <div className="badges"><span className="badge sim">Simulated</span><span className="badge testnet">Testnet</span></div>
       <h1>Solar home kit</h1>
       <div className="card" style={{ textAlign: "center" }}>
-        <div className="bike">{on ? "💡" : "🔌"}</div>
+        <div className={on ? "device on" : "device"}>{on ? <Lightbulb size={44} strokeWidth={1.5} aria-hidden="true" /> : <LightbulbOff size={44} strokeWidth={1.5} aria-hidden="true" />}</div>
         <p className="big">{s?.device.permanent ? "On for good" : on ? "On" : "Off"}</p>
         {s && !s.device.permanent && s.device.until > 0 && <p className="muted">{on ? "Runs until" : "Stopped"} {new Date(s.device.until).toLocaleString()}</p>}
       </div>
