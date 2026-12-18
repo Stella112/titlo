@@ -66,7 +66,7 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Section 84(4) certificate | Draft only | For a responsible person to check, complete and sign. Titlo certifies nothing |
 | **Onboarding** | | |
 | "Try the demo" button: a capped testnet agreement per visitor | Implemented, Tested (API flow live with a test key; button up to the JoyID step) | `e2e-demo.ts`, `demo-limits-test.ts`, `demo-route-test.ts`. Phone + JoyID run pending |
-| JoyID acceptance of the agreement | Implemented | Not yet run on a phone |
+| JoyID acceptance of the agreement | Implemented, Tested live by Maris with a real passkey | 18 December, 19:54 UTC, agreement `0x7b1f899c…`, recorded on CKB (`0x65737032…a852`). Payment on a phone still to do |
 | Channel funded from the buyer's own JoyID wallet | Implemented, Tested live with a test key in place of the passkey | Fiber's external funding, signed in a separate tab (`/sign`) because JoyID needs a popup. JoyID itself not yet run on a phone. The other button still funds from the lender wallet |
 | Browser node key encrypted with WebAuthn PRF / passphrase | Implemented | Not tested on a phone |
 | Encrypted backup and restore (payment key, receipts, agreements, key to the open channel's money) | Implemented, Tested live in a desktop browser with a passphrase | `backup-test.ts`, and a wipe and restore on 18 December. Passkey restore on a second phone not tested |

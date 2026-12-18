@@ -1259,3 +1259,5 @@ Frontend only. No API, contract or route changed. One new library: `lucide-react
 - `/verify`: verdict first, then each check. `/docs`: developer page with examples.
 - Checked: real receipt of agreement `0x172887c1…` valid, the same receipt with one changed digit not valid (live CKB testnet). Lender "Collect" and "Create agreement" pressed on local sample data. 18 pages at 320, 375, 768 and 1280 px: no sideways overflow. Payment page still `crossOriginIsolated`. Type check and production build pass.
 - Not checked: JoyID and the browser payment were not run again on this design.
+
+**Published 21:00 UTC; phone run checked 21:03 UTC.** Agreement `0x7b1f899c…` was accepted with a real JoyID passkey at 19:54 (signature type `JoyId`, record `0x65737032b741a00b4c042dc3a174e853bcf4829342ab2903a2948adff237a852`). It has no invoice and no receipt, and its node has no open channel at the hub. No phone payment has completed yet.
