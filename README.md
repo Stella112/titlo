@@ -56,6 +56,14 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 | **Simulated** | Bike controller, solar device, payment agent and cash. |
 | **Roadmap** | A separate watchtower for phone nodes, access tokens on the node RPC, real naira, physical devices, other sectors, mainnet. |
 
+**Measured on testnet, 18 December 2026** (all three Fiber nodes on one server, so a phone will be slower)
+
+| What | Median | Runs |
+|---|---|---|
+| Payment through the hub, sent to receipt in hand | 0.22 s | 10 |
+| Cancelling a held payment, to the money confirmed back with the payer | 0.22 s | 5 |
+| Checking a receipt against CKB | 0.16 s | 5 |
+
 **Limits to know**
 - A phone that stays offline is not protected: Fiber's watchtower runs inside the page and works only while it is open.
 - Refunds after settlement are voluntary payments by the lender. Nothing guarantees them.
