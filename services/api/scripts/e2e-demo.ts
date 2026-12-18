@@ -18,7 +18,7 @@ const client = testnetClient();
 const key = new ccc.SignerCkbPrivateKey(client, readFileSync("/opt/titlo/secrets/test-buyer-ckb.key", "utf8").trim());
 const address = await key.getRecommendedAddress();
 const lock = (await key.getRecommendedAddressObj()).script;
-const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247");
+const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247", undefined, process.env.BUYER_RPC_TOKEN);
 
 const d = await must("POST", "/demo/agreements", undefined, { asset: process.env.DEMO_ASSET ?? "bike" });
 const A = `/agreements/${d.id}`, T = d.buyer_token as string;

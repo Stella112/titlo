@@ -14,7 +14,7 @@ const cfg = loadConfig();
 const store = new Store(cfg.dataFile, cfg.storeKey);
 await store.load();
 const ckbSigner = new ccc.SignerCkbPrivateKey(testnetClient(), cfg.ckbLenderPrivkey);
-const svc = new TitloService(store, new FiberClient(cfg.lenderRpcUrl), ckbSigner);
+const svc = new TitloService(store, new FiberClient(cfg.lenderRpcUrl, undefined, process.env.LENDER_RPC_TOKEN), ckbSigner);
 svc.hub = { pubkey: cfg.hubPubkey, peerId: cfg.hubPeerId, wssAddr: cfg.hubWssAddr, feePpm: process.env.HUB_FEE_PPM ?? "0x3e8", tlcExpiryDelta: process.env.HUB_TLC_EXPIRY_DELTA ?? "0xdbba00" };
 // Phase 8: titlo-lock code cell (written by packages/ckb/scripts/phase8-gate.ts); title custody is off without it.
 const lockFile = process.env.TITLO_LOCK_DEPLOYMENT ?? "/opt/titlo/data/titlo-lock-deployment.json";
@@ -30,9 +30,9 @@ const tngnFile = process.env.TNGN_FILE ?? "/opt/titlo/data/tngn.json";
 if (existsSync(tngnFile)) svc.tngn = JSON.parse(readFileSync(tngnFile, "utf8")).script;
 svc.demoLimits = demoLimitsFromEnv(process.env);
 // Simulated POS agent: Titlo's own test node pays demo invoices (real Fiber testnet payment, pretend cash).
-if (process.env.AGENT_RPC_URL) svc.agent = new FiberClient(process.env.AGENT_RPC_URL);
+if (process.env.AGENT_RPC_URL) svc.agent = new FiberClient(process.env.AGENT_RPC_URL, undefined, process.env.AGENT_RPC_TOKEN);
 // The hub's RPC, used only to close a channel whose owner lost the phone and proved it with the old node key.
-if (process.env.HUB_RPC_URL) svc.hubNode = new FiberClient(process.env.HUB_RPC_URL);
+if (process.env.HUB_RPC_URL) svc.hubNode = new FiberClient(process.env.HUB_RPC_URL, undefined, process.env.HUB_RPC_TOKEN);
 await svc.init();
 
 // Tracker: non-overlapping poll of open invoices + hold deadline enforcement.
@@ -40,7 +40,7 @@ let running = false;
 setInterval(async () => {
   if (running) return;
   running = true;
-  try { await svc.tick(); } finally { running = false; }
+  try { await svc.tick(); await svc.side?.tick(); } finally { running = false; }
 }, cfg.pollMs);
 
 // Lender keys with per-key caps (Phase 11). The optional "agent" key is the one to give an AI assistant.
@@ -60,5 +60,7 @@ const anchorAudit = () => svc.anchorAudit(audit.head()).catch((e: Error) => cons
 setInterval(anchorAudit, 3_600_000);
 setTimeout(anchorAudit, 120_000);
 
-const app = buildServer(svc, { buyer: cfg.bearerBuyer, scheme: process.env.API_BEARER_SCHEME }, audit, webhooks, new ContractAuditor(process.env.FORTYTWO_API_KEY));
+const auditor = new ContractAuditor(process.env.FORTYTWO_API_KEY);
+svc.enableSide(process.env.FORTYTWO_API_KEY ? auditor : undefined);
+const app = buildServer(svc, { buyer: cfg.bearerBuyer, scheme: process.env.API_BEARER_SCHEME }, audit, webhooks, auditor);
 await app.listen({ port: cfg.port, host: cfg.host });

@@ -34,7 +34,7 @@ if (!existsSync(KEYFILE)) writeFileSync(KEYFILE, "0x" + randomBytes(32).toString
 const buyerKey = new ccc.SignerCkbPrivateKey(client, readFileSync(KEYFILE, "utf8").trim());
 const buyerAddr = await buyerKey.getRecommendedAddress();
 const buyerLock = (await buyerKey.getRecommendedAddressObj()).script;
-const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247");
+const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247", undefined, process.env.BUYER_RPC_TOKEN);
 const me = await fiber.nodeInfo();
 const isT = (c: any) => c.funding_udt_type_script?.args?.toLowerCase() === T.args.toLowerCase() && channelStateName(c.state) === "ChannelReady";
 const tChan = async () => { const c = ((await fiber.listChannels({})).channels as any[]).find(isT); return { local: BigInt(c.local_balance), offered: BigInt(c.offered_tlc_balance) }; };

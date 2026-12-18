@@ -26,7 +26,7 @@ function loadFiber(): Promise<FiberMod> {
 
 export interface UdtScript { code_hash: string; hash_type: string; args: string }
 
-export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Array }, hubWss: string, log: (s: string) => void, tngn?: UdtScript | null): Promise<FiberNode> {
+export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Array }, hubWss: string, log: (s: string) => void, tngn?: UdtScript | null, watchUrl?: string | null): Promise<FiberNode> {
   if (!crossOriginIsolated) throw new Error("page is not cross-origin isolated (SharedArrayBuffer unavailable)");
   log("loading fiber-js 0.10.1 (WASM)…");
   const { Fiber } = await loadFiber();
@@ -44,9 +44,27 @@ export async function startBrowserNode(keys: { fiber: Uint8Array; ckb: Uint8Arra
     if (doc.hasIn(["ckb", "udt_whitelist"])) doc.addIn(["ckb", "udt_whitelist"], entry);
     else doc.setIn(["ckb", "udt_whitelist"], [entry]);
   }
+  // A second watcher on our server for times this phone is off. The phone keeps its own watcher on too.
+  if (watchUrl) { doc.setIn(["fiber", "standalone_watchtower_rpc_url"], watchUrl); log("watchtower connected: it watches channels opened from now on"); }
+  else log("no outside watchtower right now; this phone watches its own channel while open");
   log("starting browser node…");
   await fiber.start(doc.toString({ lineWidth: 0 }), keys.fiber, keys.ckb, undefined, "info", "/titlo-buyer");
   return fiber;
+}
+
+/**
+ * Address of this phone's own place on the watchtower, or null. The id comes from the phone's key, so nobody else can
+ * name it. It is tried first, because the Fiber node refuses to start when a watchtower address does not answer.
+ */
+export async function watchAddress(keys: { fiber: Uint8Array }, ask: (id: string) => Promise<string>): Promise<string | null> {
+  try {
+    const tag = new TextEncoder().encode("titlo-watch-id-v1"), b = new Uint8Array(tag.length + keys.fiber.length);
+    b.set(tag); b.set(keys.fiber, tag.length);
+    const id = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
+    const url = await ask(id);
+    const ok = await new Promise<boolean>((res) => { const w = new WebSocket(url), t = setTimeout(() => { res(false); w.close(); }, 5000); w.onopen = () => { clearTimeout(t); res(true); w.close(); }; w.onerror = () => { clearTimeout(t); res(false); }; });
+    return ok ? url : null;
+  } catch { return null; }
 }
 
 export const hex = (n: bigint) => "0x" + n.toString(16);

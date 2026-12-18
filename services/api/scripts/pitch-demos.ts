@@ -9,7 +9,7 @@ import { ccc, readRecord, testnetClient, verifyReceipt, type AgreementBody } fro
 import { invoiceProblems, unmaskPreimage, type Hex32, type ParsedInvoice } from "@titlo/core";
 
 const API = process.env.API_URL ?? "http://127.0.0.1:8840/api/v1", L = process.env.API_BEARER_LENDER!;
-const buyer = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247");
+const buyer = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247", undefined, process.env.BUYER_RPC_TOKEN);
 const CKB = 100_000_000n, client = testnetClient();
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

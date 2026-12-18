@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { LenderBadge } from "@/components/LenderBadge";
 import { Scan } from "@/components/Qr";
 import { money, EXPLORER_TX } from "@/lib/api";
 
@@ -71,6 +72,7 @@ export default function VerifyPage() {
           {!res.receipt_valid && <p className="muted">{res.reason}</p>}
           <div className="row"><span>Agreement on CKB</span><span><a className="mono" href={res.explorer} target="_blank" rel="noreferrer">{res.agreement_tx.slice(0, 14)}…</a> block {res.agreement_block ? Number(res.agreement_block).toLocaleString() : "?"}</span></div>
           <div className="row"><span>Lender signature</span><span>{res.lender_sig_valid ? "valid" : "INVALID"}</span></div>
+          {res.lender_sig_valid && <LenderBadge lenderKey={res.lender_pubkey} />}
           <div className="row"><span>Buyer acceptance</span><span>{res.buyer_accepted ? "signed by buyer" : "not recorded"}</span></div>
           <div className="row"><span>Asset</span><span>{res.asset_type}</span></div>
           <div className="row"><span>Instalments proven</span><span>{res.units_proven} of {res.n}</span></div>

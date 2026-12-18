@@ -9,7 +9,7 @@ curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorizati
 ```
 
 - **URLs:** must be `https`. Plain `http` is allowed only for `127.0.0.1` / `localhost`.
-- **Events:** leave out `events` to subscribe to all eleven.
+- **Events:** leave out `events` to subscribe to all thirteen.
 - **List and remove:** `GET /webhooks` lists subscriptions and recent deliveries. `DELETE /webhooks/{id}` removes one.
 
 ## Events
@@ -18,7 +18,7 @@ curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorizati
 |---|---|---|
 | `payment.received` | an instalment invoice (normal or hold) is Paid | `j`, `units`, `amount`, `payment_hash`, `kind`, `units_paid` |
 | `hold.settled` | the lender settled a held day | `day`, `payment_hash`, `amount` |
-| `hold.cancelled` | the lender cancelled a held day; the buyer is refunded automatically | `day`, `payment_hash`, `amount`, `reason` |
+| `hold.cancelled` | the lender cancelled a held day; the held money is released to the buyer | `day`, `payment_hash`, `amount`, `reason` |
 | `hold.expired` | the hold deadline passed and it was cancelled (refund) | same as `hold.cancelled` |
 | `return.requested` | the buyer returned the product | `return_id`, `reason`, `refund_amount`, `holds_cancelled`, `status` |
 | `attempt.recorded` | the buyer recorded a refused payment attempt (CKB record; evidence, not payment) | `tender_id`, `amount`, `method`, `tx` |
@@ -27,6 +27,8 @@ curl -X POST https://titlo.16-61-50-207.sslip.io/api/v1/webhooks -H "authorizati
 | `grace.requested` | the buyer asked for grace days | `request_id`, `days`, `reason` |
 | `grace.decided` | the lender approved or declined | `request_id`, `status`, `days` |
 | `dispute.opened` | the buyer recorded a dispute | `dispute_id`, `tx` |
+| `audit.settled` | a paid contract audit was delivered and its payment taken | `payment_hash`, `amount`, `currency`, `document_hash` |
+| `audit.cancelled` | a paid audit failed and its held payment was released | same, plus `reason` |
 
 Body: `{"id":"evt_…","type":"…","created_at":"…","network":"testnet","data":{…}}`. Amounts are in shannons.
 

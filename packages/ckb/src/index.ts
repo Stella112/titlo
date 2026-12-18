@@ -11,3 +11,5 @@ export * from "./receiptlog";
 export * from "./recovery";
 export * from "./title3";
 export * from "./completion";
+export * from "./meter";
+export * from "./register";

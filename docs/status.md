@@ -78,7 +78,13 @@ Everything runs on CKB testnet and Fiber testnet (`Fibt`). Testnet CKB and tNGN 
 | Bike never locks while moving (C15) | Simulated | Simulator has a ride/stop control |
 | Union and scheme totals (`/union`) | Implemented, Tested live (`e2e-features.ts`) | Totals only. The demo scheme is public; others need a key |
 | Payment agent (`/agent`) | Simulated; implemented, tested live (`e2e-features.ts`) | The cash is pretend; the payment uses Titlo's test node, for demo agreements only |
-| Separate watchtower for phone nodes (C19, C25); access tokens on the Fiber RPC (C21) | Roadmap (not built) | Phone nodes use Fiber's built-in watchtower, which works only while the page is open. **A phone that stays offline is not protected.** The RPC listens on 127.0.0.1 only |
+| Paid contract audit over Fiber, HTTP 402 (C40), and the SDK `titlo.audit(file)` | Implemented, Tested on testnet (staging copy) | `side-test.ts`, `e2e-side.ts`: one audit paid and settled; one damaged file cancelled, money confirmed back by the payer's node |
+| Pay to use: a batch of units per payment, customer-made spending chain (C34, C38) | Implemented, Tested on testnet (staging copy); screens not tested; **the meter is simulated** | `e2e-side.ts`. A signature proves who signed a reading, not that it is physically right |
+| Care plan: several held steps, each taken or given back (C35) | Implemented, Tested on testnet (staging copy); screens not tested | `e2e-side.ts`. At most 2 held at once. Fiber does not prove that the work was done |
+| Register of approved lenders on CKB, checked in the buyer's browser | Implemented, Tested on testnet; screens not tested | Entry `0x12198c03…936e`. Titlo's own testnet list with one demo lender; not a licence |
+| Access tokens on the Fiber RPC (C21) | On the watchtower node: Implemented, Tested. On the hub, lender and buyer nodes: made, **not switched on yet** | `infra/access/`. Those three nodes listen on 127.0.0.1 only |
+| Separate watchtower for phone nodes (C19, C25) | Implemented, not fully tested; **phones are not connected to it yet** | Its own node and gate run on the server; `check-watch.mjs` 8/8. Punishing an old channel state while a phone is off was not tested. It shares the hub's server. **A phone that stays offline is not protected today** |
+| Live event subscription from the node (C36) | Roadmap (not built) | The server polls |
 | Naira on-ramp, physical devices, other sectors, mainnet | Roadmap (not built) | |
 
 ## Corrected claims (security review)

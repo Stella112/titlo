@@ -11,6 +11,10 @@ WorkingDirectory=/opt/titlo/app/services/api
 # LENDER_STORE_KEY, API_BEARER_LENDER, API_BEARER_BUYER: only in this file (mode 600)
 EnvironmentFile=/opt/titlo/secrets/api.env
 EnvironmentFile=/opt/titlo/secrets/ckb-lender.env
+# Access tokens for the Fiber nodes (infra/access/make-keys.mjs) and the watchtower address key
+EnvironmentFile=-/opt/titlo/secrets/node-tokens.env
+EnvironmentFile=-/opt/titlo/secrets/watch-api.env
+Environment=WATCH_WSS_BASE=wss://titlo-hub.16-61-50-207.sslip.io
 Environment=NODE_ENV=production API_HOST=127.0.0.1 API_PORT=8840 LENDER_RPC_URL=http://127.0.0.1:8237 API_DATA_FILE=/opt/titlo/data/api-store.json
 Environment=HUB_PUBKEY=02cdd4d423e0ccdf453c4628168d5637d4fbfbeb995a2922e78913a33a2a24c1cb HUB_PEER_ID=QmbC1MxrSPSZwy5mR6WMvRV6yoVDsRYxJBgi1E4fK1BMaU HUB_WSS_ADDR=/dns4/titlo-hub.16-61-50-207.sslip.io/tcp/443/wss
 ExecStart=/opt/titlo/app/services/api/node_modules/.bin/tsx src/main.ts

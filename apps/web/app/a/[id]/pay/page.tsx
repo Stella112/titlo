@@ -1,4 +1,6 @@
 "use client";
+import { SidePay } from "@/components/SidePay";
+import { lenderState } from "@/lib/lender";
 import { use, useEffect, useRef, useState } from "react";
 import { Qr } from "@/components/Qr";
 import { makeBackup } from "@/lib/backup";
@@ -9,7 +11,7 @@ import { SelfRelease } from "@/components/SelfRelease";
 import { hex32 } from "@/lib/hex32";
 import { api, buyerToken, ckb, money, CKB, EXPLORER_TX, type Agreement, type Receipt } from "@/lib/api";
 import { createKeys, hasStoredKeys, storedMethod, unlockKeys, type NodeKeys } from "@/lib/keystore";
-import { hex, isReady, startBrowserNode, type FiberNode, type UdtScript } from "@/lib/fiber";
+import { hex, isReady, startBrowserNode, watchAddress, type FiberNode, type UdtScript } from "@/lib/fiber";
 import { checkInvoice, pinnedTerms, swappedInvoice } from "@/lib/guard";
 import { applyCompletion, applyCredential, applyDayPass, bikeMode, initBike, loadBike, type BikeState } from "@/lib/bike";
 
@@ -101,7 +103,7 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
     keysRef.current = keys;
     setPhase("starting");
     const h = hub.current!;
-    const n = await startBrowserNode(keys, h.hub_wss_multiaddr, log, h.tngn?.script ?? null);
+    const n = await startBrowserNode(keys, h.hub_wss_multiaddr, log, h.tngn?.script ?? null, await watchAddress(keys, (w) => api<{ url: string }>("GET", `/agreements/${id}/watchtower?watch_id=${w}`, { token: token! }).then((r) => r.url)));
     node.current = n;
     const info = await n.invokeCommand("node_info", []);
     log(`node up: ${info.pubkey.slice(0, 16)}… (fiber ${info.version})`);
@@ -306,7 +308,10 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
       }
       if (!inv) throw new Error("no payable invoice found");
       setBusy("Checking the invoice before paying…");
-      const bad = await checkInvoice(n, id, await terms(), inv);
+      const pinned = await terms(), bad = await checkInvoice(n, id, pinned, inv);
+      const who = await lenderState(pinned.lenderKey, pinned.lenderNode);
+      if (who.state === "not") bad.push(who.reason);
+      log(who.state === "approved" ? `lender is on the register: ${who.approval.name}` : who.state === "unknown" ? "the register could not be read; the agreement check still applies" : "lender is not on the register");
       if (bad.length) throw new Error(`Not paid. This invoice is not the one you asked for: ${bad.join("; ")}.`);
       log("invoice checked against the agreement on CKB: lender's node, price, token, days, time left and one-time code are right");
       setBusy(`Paying ${inv.units} day(s), ${money(inv.amount, a?.currency)} over Fiber… keep this screen open`);
@@ -515,6 +520,8 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
         </div>
       )}
       {err && <p className="badge bad">{err}</p>}
+      {phase === "ready" && token && a.acceptance && !st.returned_at && <SidePay id={id} a={a} token={token} node={node.current!} terms={terms} log={log} after={refreshChannel} disabled={!!busy}
+        hints={async () => { const h = await api<HubInfo>("GET", "/hub"); return isTngn() ? h.hop_hints_tngn : h.hop_hints; }} />}
 
       {token && a.acceptance && !st.completed && !st.returned_at && !st.cooling_off?.active && (
         <div className="card">

@@ -4,7 +4,7 @@
  */
 export const MAGIC = "TITLO";
 export const FORMAT_VERSION = 1;
-export const KIND = { agreement: 1, anchor: 2, protected: 3, tender: 4, return: 5, dispute: 6, audit: 7 } as const;
+export const KIND = { agreement: 1, anchor: 2, protected: 3, tender: 4, return: 5, dispute: 6, audit: 7, lender: 8 } as const;
 export type RecordKind = keyof typeof KIND;
 const KIND_BY_BYTE = Object.fromEntries(Object.entries(KIND).map(([k, v]) => [v, k])) as Record<number, RecordKind>;
 
@@ -53,7 +53,10 @@ export interface DisputeBody { agreement_id: string; dispute_id: string; at: str
 /** Daily commitment to the lender's audit log of money actions. */
 export interface AuditBody { day: string; entries: number; head: string }
 
-export interface BodyByKind { agreement: AgreementBody; anchor: AnchorBody; protected: ProtectedBody; tender: TenderBody; return: ReturnBody; dispute: DisputeBody; audit: AuditBody }
+/** Registrar-signed approval of a lender (register.ts). A business name, never a person's. */
+export interface LenderBody { lender_pubkey: string; lender_node_pubkey: string; name: string; network: "testnet"; at: string }
+
+export interface BodyByKind { lender: LenderBody; agreement: AgreementBody; anchor: AnchorBody; protected: ProtectedBody; tender: TenderBody; return: ReturnBody; dispute: DisputeBody; audit: AuditBody }
 export type Signed<K extends RecordKind> = BodyByKind[K] & { lender_sig: Sig };
 
 /** Deterministic JSON: keys sorted recursively, no whitespace. */

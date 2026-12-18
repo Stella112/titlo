@@ -89,15 +89,17 @@ export class FiberRpcError extends Error {
 
 export class FiberClient {
   private id = 0;
-  constructor(private readonly url: string, private readonly timeoutMs = 30_000) {}
+  /** token: Biscuit access token, needed when the node has rpc.biscuit_public_key set (docs/biscuit-auth.md). */
+  constructor(private readonly url: string, private readonly timeoutMs = 30_000, private readonly token?: string) {}
 
   async call<T>(method: string, params: unknown[]): Promise<T> {
     const res = await fetch(this.url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(this.token ? { authorization: `Bearer ${this.token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++this.id, method, params }),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
+    if (res.status === 401 || res.status === 403) throw new FiberRpcError(method, "the node refused this access token", res.status);
     const j = (await res.json()) as { result?: T; error?: { code: number; message: string } };
     if (j.error) throw new FiberRpcError(method, j.error.message, j.error.code);
     return j.result as T;

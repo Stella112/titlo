@@ -1,4 +1,5 @@
 "use client";
+import { LenderCare } from "@/components/LenderCare";
 import { ChannelRisk } from "@/components/ChannelRisk";
 import { useEffect, useState } from "react";
 import { Assist, LangPicker, useLang } from "@/components/Speak";
@@ -161,6 +162,7 @@ export default function LenderPage() {
             const units = BigInt(Math.round(x * 100)) * (r.currency === "tNGN" ? 1n : 1_000_000n);
             act("r", `Send ${money(units, r.currency)} to the buyer? This cannot be undone.`, () => api("POST", `/agreements/${r.agreement_id}/rebates`, { token: key, body: { amount: units.toString(), reason: "goodwill" } }), "Rebate sent");
           }}>Send a rebate</button>}
+          {r.accepted && !r.returned_at && <LenderCare id={r.agreement_id} token={key} unit={r.unit_price} currency={r.currency} onDone={() => load()} />}
           {r.accepted && <Assist label="Summarise this repayment record (AI)" lang={lang} call={() => api("POST", `/agreements/${r.agreement_id}/risk`, { token: key, body: { language: lang } })} />}
           {r.agreement_tx && <p className="muted"><a href={EXPLORER_TX + r.agreement_tx} target="_blank" rel="noreferrer">Agreement on CKB</a>{r.title_release_tx && <> · <a href={EXPLORER_TX + r.title_release_tx} target="_blank" rel="noreferrer">Title released</a></>}</p>}
         </div>

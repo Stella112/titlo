@@ -115,7 +115,9 @@ export interface AgreementRec {
 }
 
 export interface IdemRec { at: number; bodyHash: string; status: number; enc: string }
-interface Data { version: 1; agreements: Record<string, AgreementRec>; idem?: Record<string, IdemRec>; auditAnchor?: { at: number; head: string; txHash: string } }
+interface Data { version: 1; agreements: Record<string, AgreementRec>; idem?: Record<string, IdemRec>; auditAnchor?: { at: number; head: string; txHash: string };
+  /** Payments that are not instalments (src/side.ts). */
+  side?: import("./side.js").SideData }
 
 export class Store {
   private data: Data = { version: 1, agreements: {} };
@@ -156,6 +158,7 @@ export class Store {
     m[k] = r;
     return this.save();
   }
+  get side() { return (this.data.side ??= { pays: {}, meters: {}, care: {} }); }
   get auditAnchor() { return this.data.auditAnchor; }
   set auditAnchor(v) { this.data.auditAnchor = v; }
   encryptText(s: string) { return this.encryptSeed(("0x" + Buffer.from(s, "utf8").toString("hex")) as Hex32); }

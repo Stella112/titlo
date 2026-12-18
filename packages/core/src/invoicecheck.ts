@@ -49,3 +49,23 @@ export function invoiceProblems(p: ParsedInvoice, t: InvoiceTerms, now = Date.no
   if (attr("hash_algorithm") !== "sha256") out.push("it uses the wrong hash, so it would not give a receipt");
   return out;
 }
+
+export interface PlainTerms { payee: string; amount: bigint; udt: ScriptJson | null; paymentHash?: string; /** Words the description must contain. */ mentions?: string[] }
+/** The same checks for payments that are not instalments: a paid audit, metered units, a care step. */
+export function plainInvoiceProblems(p: ParsedInvoice, t: PlainTerms, now = Date.now(), minLeftMs = 30_000): string[] {
+  const out: string[] = [];
+  const attr = (k: string) => p.data.attrs.find((a) => k in a)?.[k];
+  const same = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+  if (!p.signature) out.push("it is not signed");
+  if (!same(attr("payee_public_key"), t.payee)) out.push("it pays someone else");
+  if (p.currency !== "Fibt") out.push("it is not for the Fiber testnet");
+  const udt = attr("udt_script");
+  if (t.udt ? !same(udt, scriptToHex(t.udt)) : udt !== undefined) out.push("it asks for a different token");
+  if (p.amount === null || BigInt(p.amount) !== t.amount) out.push("the amount is not the price you were given");
+  const seconds = attr("expiry_time");
+  if (typeof seconds !== "string" || Number(BigInt(p.data.timestamp)) + Number(BigInt(seconds)) * 1000 < now + minLeftMs) out.push("it has expired or is about to");
+  const d = String(attr("description") ?? "").toLowerCase();
+  if ((t.mentions ?? []).some((m) => !d.includes(m.toLowerCase()))) out.push("it is for something else");
+  if (t.paymentHash && !same(p.data.payment_hash, t.paymentHash)) out.push("its payment hash does not match");
+  return out;
+}

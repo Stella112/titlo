@@ -1173,3 +1173,26 @@ All three Fiber nodes run on one server, so these times leave out real network d
 - After day 7 the bike unlocked for good through the completion authorisation.
 - `TITLO_SILENT_AGREEMENTS` made the lender silent for this agreement only. The buyer's button appeared after 3 minutes, moved 300 testnet CKB from the payment key for the fee, and started the release after signing in the separate tab.
 - **Finished at 14:42:18 without the lender:** [`0x4af22b04…38a6`](https://testnet.explorer.nervos.org/transaction/0x4af22b042558173f454032237fd214b558b929f6dbc1921e67a49c66163f38a6), committed in block 23,428,626. Output 0 is the title Spore `0x6260f75f…c55e`, output 1 the 100 tNGN deposit, both locked to the buyer. Both inputs carry `since = 0x800000000000003c` (60 blocks). The page itself did not show the result, because the development PC's tunnel to the API dropped; the result was read from CKB and the live API.
+
+## 18 December, evening: paid audit, usage, care steps, register, watchtower, tokens
+
+**Live tests on the deployed version (before this work), all PASS:** e2e-live 18:47:19, e2e-tngn 18:48:11, pitch-demos 18:49:21, e2e-cooling 18:55:37, e2e-chain 19:00:21, e2e-features 19:00:49, e2e-title 19:01:09 UTC. The four core demos passed first, as C39 asks.
+
+**Built (C19, C21, C34, C35, C38, C40, and the lender register).** Offline: `side-test.ts` 36/36, core vitest 73, ckb vitest 27.
+
+**`e2e-side.ts` PASS 19:14:26 UTC, 15 s, against a staging copy of the API on the live testnet nodes:**
+- Paid audit settled in 6.2 s, `0xdee63598cb613a9b1e4c71b1969a860bfeb49a0106742287faca6263ac327f57`: 1 CKB plus a 0.001 CKB route fee, as quoted by `dry_run`.
+- Damaged file cancelled, `0x04b5762f68b621d90d40bac25362098b0ebe01abcf0e4e484bc7b89ee9701eb9`: the payer's node showed the money back, 2.0 s in all.
+- 20 kWh bought with one payment in 0.9 s, `0xbb7508e18434eba6dda431052410d9e955af44f1b339b0ab72fb6f9b91322924`. The meter refused a repeat and made-up units.
+- Two care steps held at once: one taken, one given back and confirmed after 0.4 s. Ownership did not move.
+
+**Lender register:** entry [`0x12198c03…936e`](https://testnet.explorer.nervos.org/transaction/0x12198c03b975f0ceed91a796bfb95c1dc59c5408dac691c634e8da6796e5936e). The registrar's key is separate and the API does not load it, but it is kept on the same server.
+
+**Watchtower:** a fourth fnn v0.10.1 on 127.0.0.1:8257 with only the `watchtower` and `info` modules, its own token key, and a gate on 127.0.0.1:8860. `check-watch.mjs` 8/8. Fiber keys its data by the id in the token, so each phone gets an id made from its own key.
+
+**Corrections**
+- fiber-js 0.10.1 cannot send a token to a watchtower (`fiber-wasm/src/lib.rs`), so the gate adds it.
+- The Biscuit command-line tool is not needed: npm `@biscuit-auth/biscuit-wasm` 0.6.0 makes tokens that fnn accepts.
+- A node refuses to start if its watchtower address does not answer. The phone tries the address first and goes on without it.
+
+**Not done yet:** deploying this version, the gate's public address, and switching tokens on for the hub, lender and buyer nodes (`infra/access/enable-tokens.sh`). The new screens have not been tried in a browser.

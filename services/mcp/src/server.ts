@@ -22,6 +22,16 @@ async function api(method: string, path: string, token?: string, body?: unknown)
   return j;
 }
 
+/** Paid audit (C40): hands over the invoice or the report. Paying is always the caller's own decision, in their own wallet. */
+async function paidAudit(text?: string, hash?: string) {
+  if (!text) throw new ToolError("invalid_input", "the paid audit needs the contract text");
+  const r = await fetch(API_URL + "/audit", { method: "POST", headers: { "content-type": "application/json", ...(hash ? { "x-titlo-payment-hash": hash } : {}) }, body: JSON.stringify({ text }) });
+  const j = (await r.json().catch(() => ({}))) as Record<string, unknown> & { error?: { code: string; message: string; details?: unknown } };
+  if (r.status === 402) return ok(j, "Not paid. Pay this Fiber testnet invoice from your own wallet, then call again with the same text and payment_hash. The money is taken only when the report is ready.");
+  if (!r.ok) throw new ToolError(j.error?.code ?? `http_${r.status}`, j.error?.message ?? r.statusText, j.error?.details);
+  return ok(j);
+}
+
 const ok = (data: unknown, summary?: string) => ({
   content: [{ type: "text" as const, text: (summary ? summary + "\n\n" : "") + JSON.stringify(data, null, 2) }],
   structuredContent: data as Record<string, unknown>,
@@ -91,8 +101,9 @@ export function buildServer(defaultToken?: string): McpServer {
 
   s.registerTool("titlo_check_contract", {
     title: "Check a contract (AI guidance)", description: "Public, advisory. Reads instalment contract text: prices, fees, true total cost, mismatched totals, clauses to question and proposed corrections. Every figure is quoted from the text and the sums are done in code, not by the AI. AI guidance, not legal advice. Nothing is stored.",
-    inputSchema: { text: z.string().min(80).max(20_000).optional().describe("The full contract text"), agreement_id: hex32.optional().describe("Or a Titlo agreement to check") }, annotations: { readOnlyHint: true },
-  }, wrap(async (a: { text?: string; agreement_id?: string }) => ok(await api("POST", "/contracts/check", undefined, a.text ? { text: a.text } : { agreement_id: a.agreement_id }))));
+    inputSchema: { text: z.string().min(80).max(20_000).optional().describe("The full contract text"), agreement_id: hex32.optional().describe("Or a Titlo agreement to check"),
+      paid: z.boolean().optional().describe("Use the paid audit (testnet). Returns a Fiber invoice; this tool never pays it"), payment_hash: hex32.optional().describe("After you paid that invoice: its payment hash, with the same text") }, annotations: { readOnlyHint: true },
+  }, wrap(async (a: { text?: string; agreement_id?: string; paid?: boolean; payment_hash?: string }) => a.paid || a.payment_hash ? paidAudit(a.text, a.payment_hash) : ok(await api("POST", "/contracts/check", undefined, a.text ? { text: a.text } : { agreement_id: a.agreement_id }))));
 
   // ---------- buyer ----------
   s.registerTool("titlo_request_invoice", {

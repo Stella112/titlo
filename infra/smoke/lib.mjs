@@ -5,12 +5,14 @@ import { createHash, randomBytes } from "node:crypto";
 export const NODES = { hub: 8227, lender: 8237, buyer: 8247 };
 export const CKB = 100_000_000n; // shannons per CKB
 
+// Node access tokens (infra/access/make-keys.mjs, operator-*.token): RPC_TOKEN_HUB, RPC_TOKEN_LENDER, RPC_TOKEN_BUYER.
+const auth = (n) => { const t = process.env[`RPC_TOKEN_${String(n).toUpperCase()}`]; return t ? { authorization: `Bearer ${t}` } : {}; };
 let id = 0;
 export async function rpc(node, method, params = {}) {
   const port = typeof node === "number" ? node : NODES[node];
   const res = await fetch(`http://127.0.0.1:${port}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...auth(node) },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params: [params] }),
   });
   const j = await res.json();
@@ -19,7 +21,7 @@ export async function rpc(node, method, params = {}) {
 }
 export async function rpcNoParams(node, method) {
   const res = await fetch(`http://127.0.0.1:${NODES[node]}`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", ...auth(node) },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params: [] }),
   });
   const j = await res.json();

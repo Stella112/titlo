@@ -1,0 +1,17 @@
+[Unit]
+Description=Titlo watchtower gate (testnet)
+After=titlo-fnn@watch.service
+Wants=titlo-fnn@watch.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/titlo/access
+EnvironmentFile=/opt/titlo/secrets/watchgate.env
+ExecStart=/usr/bin/env node --experimental-wasm-modules --disable-warning=ExperimentalWarning watchgate.mjs
+Restart=on-failure
+RestartSec=5
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

@@ -49,6 +49,17 @@ const routes: Route[] = [
   { m: "post", p: "/agreements/{id}/anchor", a: "lender", s: "Write an anchor cell H(x_j‖salt) for the latest link", ok: 201 },
   { m: "post", p: "/verify", a: "public", s: "Verify a receipt against the API's stored x0", body: "verify" },
   { m: "post", p: "/verify/chain", a: "public", s: "Verify a receipt against the agreement recorded on CKB testnet", body: "verifyChain" },
+  { m: "post", p: "/audit", a: "public", s: "Paid contract audit, one Fiber payment per result (testnet). Without X-Titlo-Payment-Hash: HTTP 402 with { invoice, payment_hash, amount, currency, expires_at, agreement_ref, document_hash }. Pay, then repeat the same request with that header. The money is held and taken only when the report is ready; otherwise it is cancelled and 422 audit_failed is returned.", body: "paidAudit" },
+  { m: "get", p: "/agreements/{id}/watchtower", a: "buyer", s: "Private watchtower address for the buyer's browser node (?watch_id=64 hex characters)" },
+  { m: "get", p: "/agreements/{id}/meter", a: "buyer", s: "Usage batches and the price per unit (simulated meter). Never counts toward ownership." },
+  { m: "post", p: "/agreements/{id}/meter", a: "buyer", s: "Buy a batch of usage units. root commits to the customer's own spending chain. Returns a hold invoice.", body: "buyUnits", ok: 201 },
+  { m: "get", p: "/agreements/{id}/meter/{sid}", a: "buyer", s: "One batch; once the payment settled, the provider-signed session for the meter" },
+  { m: "post", p: "/agreements/{id}/meter/{sid}/usage", a: "buyer", s: "Report usage up to unit k with the link the customer released. No money moves.", body: "usage" },
+  { m: "get", p: "/agreements/{id}/care", a: "buyer", s: "Care plans and the state of each step" },
+  { m: "post", p: "/agreements/{id}/care", a: "lender", s: "Offer a care plan of 1 to 6 steps", body: "care", ok: 201 },
+  { m: "post", p: "/agreements/{id}/care/{oid}/steps/{n}/invoice", a: "buyer", s: "Hold invoice for one step, with its own payment hash. Steps go in order; at most 2 are held at once.", ok: 201 },
+  { m: "post", p: "/agreements/{id}/care/{oid}/steps/{n}/settle", a: "lender", s: "The step was done: take the held payment (per-key caps; audited)" },
+  { m: "post", p: "/agreements/{id}/care/{oid}/steps/{n}/cancel", a: "lender", s: "The step was not done: release the held payment (per-key caps; audited)", body: "cancelHold" },
   { m: "get", p: "/hub", a: "public", s: "Hub WSS multiaddr and hop hints for browser nodes" },
   { m: "post", p: "/agreements/{id}/release", a: "public", s: "Release title Spore + deposit to the buyer with the final receipt x_N (enforced by titlo-lock on CKB)", body: "release" },
   { m: "post", p: "/agreements/{id}/rebates", a: "lender", s: "Keysend rebate to the buyer (per-key caps; audited)", body: "rebate", ok: 201 },
@@ -72,7 +83,8 @@ const paths: Record<string, Record<string, unknown>> = {};
 for (const r of routes) {
   const params = [
     ...(r.p.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: hex32, description: "Agreement id" }] : []),
-    ...["gid", "sid", "hash", "scheme"].filter((x) => r.p.includes(`{${x}}`)).map((x) => ({ name: x, in: "path", required: true, schema: { type: "string" } })),
+    ...["gid", "sid", "hash", "scheme", "oid", "n"].filter((x) => r.p.includes(`{${x}}`)).map((x) => ({ name: x, in: "path", required: true, schema: { type: "string" } })),
+    ...(r.p === "/audit" ? [{ name: "X-Titlo-Payment-Hash", in: "header", required: false, schema: hex32, description: "Payment hash of the invoice you paid" }] : []),
     ...(r.p.includes("{wid}") ? [{ name: "wid", in: "path", required: true, schema: { type: "string" } }] : []),
     ...(r.p.includes("{day}") ? [{ name: "day", in: "path", required: true, schema: { type: "integer", minimum: 1 } }] : []),
   ];

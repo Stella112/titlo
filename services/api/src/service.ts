@@ -15,6 +15,8 @@ import { buildPack, LANG_NAME, PACK_NOTES, type Lang, type PackFacts } from "./r
 import { checkDemoLimits, demoExpired, DEMO_TENDERS_MAX, type DemoLimits, KeyedLock } from "./demo.js";
 import type { AgreementRec, AssetType, InvoiceRec, Store } from "./store.js";
 import type { EventType, Webhooks } from "./webhooks.js";
+import type { ContractAuditor } from "./ai.js";
+import { SidePayments } from "./side.js";
 
 const now = () => new Date().toISOString();
 /** Title custody (Phase 8): deposit cell holds max(deposit, this) so it covers its own occupied capacity (153 CKB). */
@@ -364,6 +366,10 @@ export class TitloService {
     try { await this.releaseTitle(a.id); } catch (e) { a.onchain.errors.push(`${now()} release title: ${(e as Error).message.slice(0, 200)}`); await this.store.save(); }
   }
 
+  /** Conditional payments outside the instalments: paid audits, usage batches, care steps. */
+  side?: import("./side.js").SidePayments;
+  enableSide(auditor?: ContractAuditor) { this.side = new SidePayments(this.store, this.fiber, this.ckb, () => this.tngn, auditor); this.side.webhooks = this.webhooks; return this.side; }
+  agreement(id: string) { return this.must(id); }
   private must(id: string): AgreementRec {
     const a = this.store.get(id);
     if (!a) throw new ApiError("not_found", "agreement not found", { id });

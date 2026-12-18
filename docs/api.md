@@ -108,6 +108,38 @@ curl -s -X POST $B/statements/verify -H 'content-type: application/json' --data 
 
 `POST /contracts/check` with `{ "text": "…" }` (80 to 20,000 characters). No key. Returns `figures` (each with its quote), `computed`, `findings`, `corrections` and `unverified`. The text goes to Fortytwo and is not stored by Titlo. Limits: 20 checks per network address and 200 in total per UTC day.
 
+## Paid contract audit (HTTP 402, testnet)
+
+One Fiber payment per result. The money is held, and taken only when the report is ready.
+
+```bash
+curl -i -X POST $B/audit $J -d '{"text":"…"}'
+# 402 { "invoice", "payment_hash", "amount", "currency", "expires_at", "agreement_ref", "document_hash", "network" }
+# pay the invoice from your own node, then send the same body again:
+curl -X POST $B/audit $J -H "X-Titlo-Payment-Hash: 0x…" -d '{"text":"…"}'
+# 200 report + signed receipt, or 422 audit_failed: the held payment was released, nothing was taken
+```
+
+- **Body:** `text`, or `file_base64` (a text file). Optional `currency`: `CKB` (1 testnet CKB, the default) or `tNGN`.
+- **Bound to the document:** a payment made for one document cannot buy an audit of another.
+- **Safe to repeat:** the payment hash is the idempotency key. Repeating never charges twice and returns the same report.
+- **Recovery:** the money is back when your own node reports the payment as `Failed`.
+- **In code:** `packages/sdk` (`titlo.audit(file)`) checks the invoice, quotes the route fee, and keeps your limits.
+
+## Pay to use (simulated meter)
+
+`POST /agreements/{id}/meter` with `{ session_id, root, units }` returns a hold invoice for a batch of units. The customer makes the spending chain; only its `root` is sent. Once the payment settles, `GET …/meter/{session_id}` returns a batch signed for one meter. The meter counts offline: using unit `k` needs the link the customer releases, and a unit cannot be used twice. The signature proves who signed, not that a physical reading is right.
+
+## Care plans
+
+The lender offers 1 to 6 steps (`POST …/care`). The buyer pays them in order, each on its own hold invoice, at most 2 held at once and each for 1 to 24 hours. The lender takes a step (`…/settle`) or releases it (`…/cancel`); a step nobody decides is released before its deadline. Fiber enforces the cancelling and the expiry, not whether the work was done.
+
+Usage batches, care steps and paid audits never count toward ownership. Their signed receipts are separate from instalment receipts.
+
+## Approved lenders
+
+`packages/ckb/src/register.ts` (`checkLender`) reads Titlo's testnet register straight from CKB: one live cell per lender, signed by a registrar key that the API server does not load. The phone refuses to pay a lender who is not on it. It is Titlo's own list, not a government licence.
+
 ## Masked invoices
 
 `POST /agreements/{id}/invoices` returns `nonce` for normal invoices. After paying, the ownership link is `preimage XOR SHA256("TITLO_PAD_V1" || agreement_id || nonce)` (32-byte values). `@titlo/core` exports `unmaskPreimage`.

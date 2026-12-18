@@ -50,11 +50,11 @@ A summary. [docs/status.md](docs/status.md) has every function, its evidence and
 
 | | What |
 |---|---|
-| **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release, with and without the lender. Swapped invoices refused before payment. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Solar codes. |
+| **Tested on testnet** | Multi-hop Fiber payments in CKB and tNGN. Receipts checked against CKB. Holds settled and cancelled. Cooling-off return. Protected, dispute and refused-payment records. Title and deposit release, with and without the lender. Swapped invoices refused before payment. Someone else paying. Grace decisions. Expiring share links. Rights pack. AI explanations. AI contract check. Paid AI audit over Fiber (HTTP 402). Usage batches and care steps. Register of approved lenders on CKB. Solar codes. |
 | **Tested in a desktop browser, not on a phone** | Payment from the Fiber node inside the page, in CKB and tNGN. Channel funded from the buyer's own wallet (a test key stood in for JoyID). Backup and restore with a passphrase. Taking money out of a channel and reopening. Lender, union, investor and asset pages. |
-| **Implemented, not fully tested** | JoyID on a phone. Getting money back from an old channel after losing the phone (closing is tested, the final claim is not). Passkey-protected key and restore on a second phone. Read aloud in each language. |
-| **Simulated** | Bike controller, solar device, payment agent and cash. |
-| **Roadmap** | A separate watchtower for phone nodes, access tokens on the node RPC, real naira, physical devices, other sectors, mainnet. |
+| **Implemented, not fully tested** | A separate watchtower for phone nodes and access tokens on the Fiber nodes (both need switching on). The screens for usage, care steps and the lender register. JoyID on a phone. Getting money back from an old channel after losing the phone (closing is tested, the final claim is not). Passkey-protected key and restore on a second phone. Read aloud in each language. |
+| **Simulated** | Bike controller, solar device, usage meter, payment agent and cash. |
+| **Roadmap** | An independently run watchtower, live event subscription, real naira, physical devices, other sectors, mainnet. |
 
 **Measured on testnet, 18 December 2026** (all three Fiber nodes on one server, so a phone will be slower)
 

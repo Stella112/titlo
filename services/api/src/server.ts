@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { verifyLink } from "@titlo/core";
@@ -62,6 +62,14 @@ export const schemas = {
   shareParams: z.object({ id: hex32, sid: z.string().uuid() }),
   graceParams: z.object({ id: hex32, gid: z.string().uuid() }),
   hashParam: z.object({ hash: hex32 }),
+  watchQuery: z.object({ watch_id: z.string().regex(/^[0-9a-f]{64}$/) }),
+  /** Paid audit: the contract as text, or a text file as base64. */
+  paidAudit: z.object({ text: z.string().min(1).max(100_000).optional(), file_base64: z.string().min(4).max(200_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(), currency: z.enum(["CKB", "tNGN"]).default("CKB") }).refine((b) => !!b.text !== !!b.file_base64, "send either text or file_base64"),
+  buyUnits: z.object({ session_id: hex32, root: hex32, units: z.number().int().min(1).max(500) }),
+  usage: z.object({ k: z.number().int().min(1).max(500), link: hex32 }),
+  meterParams: z.object({ id: hex32, sid: hex32 }),
+  care: z.object({ title: z.string().trim().min(3).max(80), step_hours: z.number().int().min(1).max(24).default(6), steps: z.array(z.object({ label: z.string().trim().min(2).max(80), amount })).min(1).max(6) }),
+  careParams: z.object({ id: hex32, oid: z.string().uuid(), n: z.coerce.number().int().min(1).max(6) }),
   agentPay: z.object({ payment_hash: hex32 }),
   schemeParam: z.object({ sid: z.string().regex(/^[a-z0-9-]{3,40}$/) }),
   idParam: z.object({ id: hex32 }),
@@ -104,6 +112,7 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
   app.setNotFoundHandler((_req, reply) => reply.status(404).send({ error: { code: "not_found", message: "route not found" } }));
 
   const P = "/api/v1";
+  const side = () => { if (!svc.side) throw new ApiError("not_found", "this is switched off"); return svc.side; };
   /** Sharing, disputes and personal AI help belong to the buyer: a lender key is not enough. */
   const buyerOnly = (req: FastifyRequest) => {
     const { id } = parse(schemas.idParam, req.params), tok = (req.headers.authorization ?? "").replace(/^Bearer /, "");
@@ -162,6 +171,38 @@ export function buildServer(svc: TitloService, tokens: { buyer: string; scheme?:
     reply.header("cache-control", "no-store");
     return auditor.audit("text" in b ? b.text : svc.contractText(b.agreement_id), clientAddress(req.headers["x-forwarded-for"], req.ip));
   });
+  // Pay per result (C40): 402 with a hold invoice, then the same request with X-Titlo-Payment-Hash. Settled only when the report is ready.
+  app.post(`${P}/audit`, { preHandler: auth("public") }, async (req, reply) => {
+    const b = parse(schemas.paidAudit, req.body), h = req.headers["x-titlo-payment-hash"];
+    reply.header("cache-control", "no-store");
+    return side().paidAudit({ document: b.text !== undefined ? Buffer.from(b.text, "utf8") : Buffer.from(b.file_base64!, "base64"), currency: b.currency,
+      paymentHash: h === undefined ? undefined : parse(schemas.hashParam, { hash: h }).hash, address: clientAddress(req.headers["x-forwarded-for"], req.ip) });
+  });
+  /** The phone's private address on the watchtower (infra/access/watchgate.mjs). */
+  app.get(`${P}/agreements/:id/watchtower`, { preHandler: auth("buyer") }, async (req, reply) => {
+    parse(schemas.idParam, req.params);
+    const { watch_id } = parse(schemas.watchQuery, req.query), key = process.env.WATCH_SECRET, base = process.env.WATCH_WSS_BASE;
+    if (!key || !base) throw new ApiError("not_found", "no watchtower on this server");
+    reply.header("cache-control", "no-store");
+    return { url: `${base}/watch/${watch_id}/${createHmac("sha256", key).update(`titlo-watch-v1:${watch_id}`).digest("hex")}` };
+  });
+  // Usage batches (C34) and care steps (C35): separate from the instalments, never counted toward ownership.
+  app.get(`${P}/agreements/:id/meter`, { preHandler: auth("buyer") }, async (req) => side().meters(svc.agreement(parse(schemas.idParam, req.params).id)));
+  app.post(`${P}/agreements/:id/meter`, { preHandler: auth("buyer") }, async (req, reply) => {
+    const { id } = parse(schemas.idParam, req.params), b = parse(schemas.buyUnits, req.body);
+    reply.status(201);
+    return side().locks.run(`meter:${id}`, () => side().buyUnits(svc.agreement(id), b));
+  });
+  app.get(`${P}/agreements/:id/meter/:sid`, { preHandler: auth("buyer") }, async (req) => { const { id, sid } = parse(schemas.meterParams, req.params); return side().batch(svc.agreement(id), sid); });
+  app.post(`${P}/agreements/:id/meter/:sid/usage`, { preHandler: auth("buyer") }, async (req) => { const { id, sid } = parse(schemas.meterParams, req.params), b = parse(schemas.usage, req.body); return side().reportUsage(svc.agreement(id), sid, b.k, b.link); });
+  app.get(`${P}/agreements/:id/care`, { preHandler: auth("buyer") }, async (req) => side().care(svc.agreement(parse(schemas.idParam, req.params).id)));
+  app.post(`${P}/agreements/:id/care`, { preHandler: auth("lender"), config: { demoKeyOk: true } }, async (req, reply) => { const { id } = parse(schemas.idParam, req.params), b = parse(schemas.care, req.body); reply.status(201); return side().createCare(svc.agreement(id), b); });
+  app.post(`${P}/agreements/:id/care/:oid/steps/:n/invoice`, { preHandler: auth("buyer") }, async (req, reply) => { const { id, oid, n } = parse(schemas.careParams, req.params); reply.status(201); return side().careInvoice(svc.agreement(id), oid, n); });
+  for (const what of ["settle", "cancel"] as const)
+    app.post(`${P}/agreements/:id/care/:oid/steps/:n/${what}`, { preHandler: auth("lender"), config: { demoKeyOk: true } }, async (req) => {
+      const { id, oid, n } = parse(schemas.careParams, req.params), { reason } = parse(schemas.cancelHold, req.body), a = svc.agreement(id);
+      return audit.run(keyOf(req), what === "settle" ? "hold.settle" : "hold.cancel", id, side().careAmount(a, oid, n), () => side().decideCare(a, oid, n, what === "settle", reason));
+    });
   // Public: one fresh testnet demo agreement per click, capped per day, per address and by the wallet floor (demo.ts).
   app.post(`${P}/demo/agreements`, { preHandler: auth("public") }, async (req, reply) => {
     const { asset } = parse(schemas.demo, req.body);

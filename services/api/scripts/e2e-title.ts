@@ -30,7 +30,7 @@ if (!existsSync(KEYFILE)) writeFileSync(KEYFILE, "0x" + randomBytes(32).toString
 const buyerKey = new ccc.SignerCkbPrivateKey(client, readFileSync(KEYFILE, "utf8").trim());
 const buyerAddr = await buyerKey.getRecommendedAddress();
 const buyerLock = (await buyerKey.getRecommendedAddressObj()).script;
-const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247");
+const fiber = new FiberClient(process.env.BUYER_RPC_URL ?? "http://127.0.0.1:8247", undefined, process.env.BUYER_RPC_TOKEN);
 
 const ag = await api("POST", "/agreements", L, {
   asset_type: "bike", asset_description: "Test motorbike (title flow, testnet)", n: 2, cooling_off_days: 0,

@@ -97,6 +97,31 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  packages/sdk:
+    dependencies:
+      '@titlo/ckb':
+        specifier: workspace:*
+        version: link:../ckb
+      '@titlo/core':
+        specifier: workspace:*
+        version: link:../core
+      '@titlo/fiber':
+        specifier: workspace:*
+        version: link:../fiber
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))
+
   services/api:
     dependencies:
       '@titlo/ckb':
